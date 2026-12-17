@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use road_graph::{ArcId, Duration, NodeId, RoadGraph, Timestamp};
 use thiserror::Error;
 
@@ -30,6 +32,51 @@ pub trait TdRouter {
         target: NodeId,
         departure: Timestamp,
     ) -> Option<RouteResult>;
+}
+
+/// Расширение [`TdRouter`], возвращающее вместе с маршрутом пространство поиска
+/// (последовательность вершин, извлечённых из очереди до достижения цели).
+pub trait TracedTdRouter: TdRouter {
+    /// Выполняет маршрутный запрос и возвращает найденный маршрут вместе со списком
+    /// раскрытых вершин в порядке их фиксации.
+    ///
+    /// # Panics
+    /// Паникует, если `source` или `target` вне диапазона вершин графа.
+    fn query_with_search_space(
+        &mut self,
+        source: NodeId,
+        target: NodeId,
+        departure: Timestamp,
+    ) -> Option<(RouteResult, Vec<NodeId>)>;
+}
+
+pub(crate) trait SearchSpaceSink {
+    fn record_settled(&mut self, node: NodeId);
+}
+
+pub(crate) struct NoopSink;
+
+impl SearchSpaceSink for NoopSink {
+    #[inline]
+    fn record_settled(&mut self, _node: NodeId) {}
+}
+
+pub(crate) struct VecSink(pub(crate) Vec<NodeId>);
+
+impl SearchSpaceSink for VecSink {
+    #[inline]
+    fn record_settled(&mut self, node: NodeId) {
+        self.0.push(node);
+    }
+}
+
+/// При равном `f_score` первым извлекается узел с большим `arrival` (меньшим `h`),
+/// чтобы не раскрывать целиком плато равных оценок.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct AStarEntry {
+    pub(crate) f_score: Reverse<Timestamp>,
+    pub(crate) arrival: Timestamp,
+    pub(crate) node: Reverse<NodeId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]

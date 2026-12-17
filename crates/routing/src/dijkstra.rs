@@ -3,7 +3,10 @@ use std::collections::BinaryHeap;
 
 use road_graph::{ArcId, EpochTable, NodeId, RoadGraph, Timestamp};
 
-use crate::query::{QueryStats, RouteResult, TdRouter, reconstruct_arcs};
+use crate::query::{
+    NoopSink, QueryStats, RouteResult, SearchSpaceSink, TdRouter, TracedTdRouter, VecSink,
+    reconstruct_arcs,
+};
 
 /// Эталонный однонаправленный TD-Dijkstra без ускорений (теорема Орды–Рома при FIFO).
 #[derive(Debug)]
@@ -25,14 +28,13 @@ impl<'a> TdDijkstra<'a> {
             heap: BinaryHeap::new(),
         }
     }
-}
 
-impl TdRouter for TdDijkstra<'_> {
-    fn query(
+    fn run_query(
         &mut self,
         source: NodeId,
         target: NodeId,
         departure: Timestamp,
+        sink: &mut impl SearchSpaceSink,
     ) -> Option<RouteResult> {
         let node_count = self.graph.node_count();
         assert!(
@@ -62,6 +64,7 @@ impl TdRouter for TdDijkstra<'_> {
                 continue;
             }
             stats.settled_nodes += 1;
+            sink.record_settled(node);
             if node == target {
                 let travel_time = arrival
                     .checked_sub(departure)
@@ -90,6 +93,30 @@ impl TdRouter for TdDijkstra<'_> {
             }
         }
         None
+    }
+}
+
+impl TdRouter for TdDijkstra<'_> {
+    fn query(
+        &mut self,
+        source: NodeId,
+        target: NodeId,
+        departure: Timestamp,
+    ) -> Option<RouteResult> {
+        self.run_query(source, target, departure, &mut NoopSink)
+    }
+}
+
+impl TracedTdRouter for TdDijkstra<'_> {
+    fn query_with_search_space(
+        &mut self,
+        source: NodeId,
+        target: NodeId,
+        departure: Timestamp,
+    ) -> Option<(RouteResult, Vec<NodeId>)> {
+        let mut sink = VecSink(Vec::new());
+        let route = self.run_query(source, target, departure, &mut sink)?;
+        Some((route, sink.0))
     }
 }
 

@@ -1,7 +1,10 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::path::Path;
 
 use road_graph::{ArcId, Duration, NodeId, RoadGraph};
+
+use crate::cache::{CacheError, load_alt_cache, save_alt_cache};
 
 /// Способ выбора вершин-ориентиров для индекса ALT.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,8 +126,33 @@ impl AltIndex {
         self.table.len() * std::mem::size_of::<f64>()
     }
 
-    pub(crate) fn node_count(&self) -> usize {
+    pub fn node_count(&self) -> usize {
         self.node_count
+    }
+
+    /// Сохраняет индекс ориентиров в бинарный файл кэша с привязкой к SHA-256 снимка сети.
+    pub fn save_cache(
+        &self,
+        path: impl AsRef<Path>,
+        snapshot_hash: [u8; 32],
+    ) -> Result<(), CacheError> {
+        save_alt_cache(
+            path.as_ref(),
+            snapshot_hash,
+            self.node_count,
+            self.landmark_count,
+            &self.table,
+        )
+    }
+
+    /// Загружает индекс ориентиров из кэша, проверяя сигнатуру, версию, `expected_hash` и длину.
+    pub fn load_cache(path: impl AsRef<Path>, expected_hash: [u8; 32]) -> Result<Self, CacheError> {
+        let (node_count, landmark_count, table) = load_alt_cache(path.as_ref(), expected_hash)?;
+        Ok(Self {
+            node_count,
+            landmark_count,
+            table,
+        })
     }
 
     fn empty(node_count: usize) -> Self {

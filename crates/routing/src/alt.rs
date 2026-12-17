@@ -4,7 +4,10 @@ use std::collections::BinaryHeap;
 use road_graph::{ArcId, EpochTable, NodeId, RoadGraph, Timestamp};
 
 use crate::landmarks::AltIndex;
-use crate::query::{QueryStats, RouteResult, TdRouter, reconstruct_arcs};
+use crate::query::{
+    AStarEntry, NoopSink, QueryStats, RouteResult, SearchSpaceSink, TdRouter, TracedTdRouter,
+    VecSink, reconstruct_arcs,
+};
 
 /// Зависящий от времени алгоритм A* с допустимой эвристикой ориентиров ([`AltIndex`]).
 #[derive(Debug)]
@@ -36,14 +39,13 @@ impl<'a> TdAlt<'a> {
             heap: BinaryHeap::new(),
         }
     }
-}
 
-impl TdRouter for TdAlt<'_> {
-    fn query(
+    fn run_query(
         &mut self,
         source: NodeId,
         target: NodeId,
         departure: Timestamp,
+        sink: &mut impl SearchSpaceSink,
     ) -> Option<RouteResult> {
         let node_count = self.graph.node_count();
         assert!(
@@ -76,6 +78,7 @@ impl TdRouter for TdAlt<'_> {
                 continue;
             }
             stats.settled_nodes += 1;
+            sink.record_settled(node);
             if node == target {
                 let travel_time = arrival
                     .checked_sub(departure)
@@ -111,11 +114,26 @@ impl TdRouter for TdAlt<'_> {
     }
 }
 
-/// При равном `f_score` первым извлекается узел с большим `arrival` (меньшим `h`),
-/// чтобы не раскрывать целиком плато равных оценок.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct AStarEntry {
-    f_score: Reverse<Timestamp>,
-    arrival: Timestamp,
-    node: Reverse<NodeId>,
+impl TdRouter for TdAlt<'_> {
+    fn query(
+        &mut self,
+        source: NodeId,
+        target: NodeId,
+        departure: Timestamp,
+    ) -> Option<RouteResult> {
+        self.run_query(source, target, departure, &mut NoopSink)
+    }
+}
+
+impl TracedTdRouter for TdAlt<'_> {
+    fn query_with_search_space(
+        &mut self,
+        source: NodeId,
+        target: NodeId,
+        departure: Timestamp,
+    ) -> Option<(RouteResult, Vec<NodeId>)> {
+        let mut sink = VecSink(Vec::new());
+        let route = self.run_query(source, target, departure, &mut sink)?;
+        Some((route, sink.0))
+    }
 }

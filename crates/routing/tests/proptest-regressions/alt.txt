@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 41a29828696de401bcc87aa3cb35c4b13b4a6230a76775d6e7474da5c6a815a0 # shrinks to graph = RoadGraph { coords: [Coords { lat: 55.7, lon: 37.5 }, Coords { lat: 55.705000000000005, lon: 37.505 }, Coords { lat: 55.71, lon: 37.51 }, Coords { lat: 55.715, lon: 37.515 }, Coords { lat: 55.720000000000006, lon: 37.52 }, Coords { lat: 55.725, lon: 37.525 }, Coords { lat: 55.730000000000004, lon: 37.53 }, Coords { lat: 55.735, lon: 37.535 }], first_out: [0, 3, 3, 4, 4, 4, 4, 4, 4], head: [NodeId(1), NodeId(3), NodeId(3), NodeId(0)], ttfs: [Ttf(Constant(Duration(7514.0))), Ttf(Constant(Duration(1000.0))), Ttf(Constant(Duration(1000.0))), Ttf(Constant(Duration(1000.0)))], min_weights: [Duration(7514.0), Duration(1000.0), Duration(1000.0), Duration(1000.0)], first_in: [0, 1, 2, 2, 4, 4, 4, 4, 4], tail: [NodeId(2), NodeId(0), NodeId(0), NodeId(0)], in_arc: [ArcId(3), ArcId(0), ArcId(1), ArcId(2)] }, raw_t = 17

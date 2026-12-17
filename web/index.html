@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>НИР — Визуализатор маршрутов и пространства поиска (Москва)</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar" aria-label="Панель управления маршрутизацией">
+      <header class="panel-header">
+        <div class="title-row">
+          <h1>TD-маршрутизация: Москва</h1>
+          <span id="status-pill" class="pill pill-idle">Готово</span>
+        </div>
+        <p id="graph-meta" class="meta-line">Загрузка метаданных графа…</p>
+      </header>
+
+      <section class="card" aria-labelledby="presets-heading">
+        <div class="section-head">
+          <h2 id="presets-heading">Пресеты Москвы</h2>
+          <span class="hint-text">или кликните A → B на карте</span>
+        </div>
+        <div id="preset-list" class="preset-list"></div>
+      </section>
+
+      <section class="card" aria-labelledby="points-heading">
+        <div class="section-head">
+          <h2 id="points-heading">Точки маршрута</h2>
+          <div class="mini-actions">
+            <button id="btn-swap" class="btn-ghost" type="button" title="Поменять A и B">A ↔ B</button>
+            <button id="btn-clear" class="btn-ghost" type="button" title="Сбросить точки">Сброс</button>
+          </div>
+        </div>
+        <div class="endpoints-grid">
+          <button id="pick-a" class="endpoint-box active-pick" type="button">
+            <span class="dot dot-a">A</span>
+            <span id="coord-a" class="endpoint-coord">Выберите точку на карте</span>
+          </button>
+          <button id="pick-b" class="endpoint-box" type="button">
+            <span class="dot dot-b">B</span>
+            <span id="coord-b" class="endpoint-coord">Выберите точку на карте</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="time-heading">
+        <div class="section-head">
+          <h2 id="time-heading">Время отправления</h2>
+          <output id="time-readout" class="time-readout" for="time-slider">08:30</output>
+        </div>
+        <input id="time-slider" type="range" min="0" max="1435" step="5" value="510" aria-label="Время отправления">
+        <div class="time-presets">
+          <button class="btn-chip" type="button" data-min="180">03:00 Ночь</button>
+          <button class="btn-chip active" type="button" data-min="510">08:30 Утро</button>
+          <button class="btn-chip" type="button" data-min="840">14:00 День</button>
+          <button class="btn-chip" type="button" data-min="1110">18:30 Вечер</button>
+        </div>
+        <div class="shift-row">
+          <button id="btn-shift" class="btn-shift" type="button">
+            <span class="shift-icon">⇄</span>
+            <span>Ночь (03:00) vs Час пик</span>
+          </button>
+          <select id="shift-peak-select" class="peak-select" aria-label="Время часа пик">
+            <option value="510">08:30</option>
+            <option value="1110">18:30</option>
+          </select>
+        </div>
+        <div id="shift-summary" class="shift-summary hidden"></div>
+      </section>
+
+      <section class="card" aria-labelledby="space-heading">
+        <div class="section-head">
+          <h2 id="space-heading">Облако SearchSpace</h2>
+          <div class="space-quick">
+            <button id="btn-space-all" class="btn-chip small active" type="button" data-mode="all">Все слои</button>
+            <button id="btn-space-dijk-ch" class="btn-chip small" type="button" data-mode="dijk-ch">Dijkstra vs CH</button>
+            <button id="btn-space-none" class="btn-chip small" type="button" data-mode="none">Скрыть</button>
+          </div>
+        </div>
+        <div class="layer-toggles">
+          <label class="layer-pill layer-dijk">
+            <input id="chk-dijkstra" type="checkbox" checked>
+            <span class="swatch swatch-dijk"></span>
+            <span>TD-Dijkstra</span>
+          </label>
+          <label class="layer-pill layer-alt">
+            <input id="chk-alt" type="checkbox" checked>
+            <span class="swatch swatch-alt"></span>
+            <span>TD-ALT</span>
+          </label>
+          <label class="layer-pill layer-ch">
+            <input id="chk-ch" type="checkbox" checked>
+            <span class="swatch swatch-ch"></span>
+            <span>TD-CH-Pot</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card metrics-card" aria-labelledby="metrics-heading">
+        <div class="section-head">
+          <h2 id="metrics-heading">Сравнение алгоритмов</h2>
+          <span id="cert-badge" class="cert-badge hidden">Сертификат ✓</span>
+        </div>
+        <div id="route-summary" class="route-summary hidden"></div>
+        <div class="table-wrap">
+          <table class="metrics-table">
+            <thead>
+              <tr>
+                <th>Алгоритм</th>
+                <th class="num">Время, мс</th>
+                <th class="num">Раскр.</th>
+                <th class="num">Релакс.</th>
+                <th class="num">TTF</th>
+                <th class="num">Ускор.</th>
+                <th class="center" title="Сертификат маршрута">✓</th>
+              </tr>
+            </thead>
+            <tbody id="metrics-tbody">
+              <tr>
+                <td colspan="7" class="empty-cell">Выберите пресет или кликните две точки на карте</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p id="sampling-note" class="sampling-note hidden"></p>
+      </section>
+
+      <div id="error-banner" class="error-banner hidden" role="alert"></div>
+    </aside>
+
+    <main id="map-container">
+      <div id="map"></div>
+      <div id="map-legend" class="map-legend" aria-label="Легенда слоёв карты">
+        <div class="legend-title">Слои на карте</div>
+        <div id="legend-items" class="legend-items">
+          <div class="legend-item"><span class="swatch swatch-dijk"></span>TD-Dijkstra SearchSpace</div>
+          <div class="legend-item"><span class="swatch swatch-alt"></span>TD-ALT (K=16) SearchSpace</div>
+          <div class="legend-item"><span class="swatch swatch-ch"></span>TD-CH-Potentials SearchSpace</div>
+          <div class="legend-item"><span class="line-swatch line-route"></span>Оптимальный маршрут</div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

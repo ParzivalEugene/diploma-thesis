@@ -1,0 +1,23 @@
+{
+  "git_sha": "5d4a3d6abda0dc9b4a4797309a2fccbc95a14564",
+  "git_dirty": false,
+  "rustc_version": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "profile": "bench-final",
+  "cpu_model": "Apple M5 Pro",
+  "os_version": "macOS 26.7.3 (arm64)",
+  "snapshot_name": "moscow.snapshot",
+  "snapshot_sha256": "d3995d6f6f09b524ae2125097daf9be16162de5eb0b2e7a0b6da095f8ba1a4a2",
+  "calibration_sha256": "83dfff431da1ed8b48026191e37ebdf165de633328b3f6a9c0ecafe6de4d83ca",
+  "osm_sha256": "613f8e2728e7c113934fc63c4ecf2f182a6d9a7033363f0139fd0f3aca323092",
+  "snapshot_seed": 42,
+  "snapshot_crc32": "0xb0a9eb2e",
+  "node_count": 178138,
+  "arc_count": 414177,
+  "dynamic_arc_count": 118452,
+  "dynamic_arc_share_pct": 28.599366937323897,
+  "seed": 42,
+  "prep_repeats": 5,
+  "rank_queries_per_rank": 200,
+  "tod_queries_per_slice": 500,
+  "timestamp_utc": "2026-12-17T16:25:21Z"
+}

@@ -1,0 +1,18 @@
+[package]
+name = "road-graph"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror = "2"
+
+[dev-dependencies]
+num-bigint = "0.4"
+num-rational = { version = "0.4", features = ["num-bigint"] }
+num-traits = "0.2"
+proptest = "1"
+
+[lints]
+workspace = true

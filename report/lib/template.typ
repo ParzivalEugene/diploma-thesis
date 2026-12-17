@@ -134,38 +134,79 @@
   set par(
     first-line-indent: 0pt,
     justify: false,
-    leading: 0.5em,
-    spacing: 0.5em,
+    leading: 0.45em,
+    spacing: 0.45em,
   )
-  align(center)[НИТУ «МИСИС»]
-  v(1.5em)
-  [Институт ИТКН \ Кафедра инженерной кибернетики \ Направление подготовки: 01.03.04 прикладная математика \ Квалификация (степень): бакалавр \ Группа: #group]
-  v(4em)
   align(center)[
-    #text(weight: "bold")[ОТЧЕТ \ ПО НАУЧНО-ИССЛЕДОВАТЕЛЬСКОЙ РАБОТЕ]
+    #text(
+      size: 9pt,
+    )[МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РОССИЙСКОЙ ФЕДЕРАЦИИ]
+    #v(0.5em)
+    #text(
+      size: 7pt,
+      weight: "bold",
+    )[ФЕДЕРАЛЬНОЕ ГОСУДАРСТВЕННОЕ АВТОНОМНОЕ ОБРАЗОВАТЕЛЬНОЕ УЧРЕЖДЕНИЕ ВЫСШЕГО ОБРАЗОВАНИЯ]
+    #v(0.2em)
+    #text(
+      size: 9pt,
+      weight: "bold",
+    )[«НАЦИОНАЛЬНЫЙ ИССЛЕДОВАТЕЛЬСКИЙ ТЕХНОЛОГИЧЕСКИЙ УНИВЕРСИТЕТ ]#text(
+      size: 12pt,
+      weight: "bold",
+    )[«МИСИС»]
+  ]
+  v(1.2em)
+  [
+    Институт ИТКН \
+    Кафедра инженерной кибернетики \
+    #text(
+      weight: "bold",
+    )[Направление подготовки: 01.03.04 прикладная математика] \
+    #text(weight: "bold")[Квалификация (степень): бакалавр] \
+    #text(weight: "bold")[Группа:] #group
+  ]
+  v(2.5em)
+  align(center)[
+    #text(size: 28pt, weight: "bold")[ОТЧЕТ]
+    #v(0.3em)
+    #text(size: 18pt, weight: "bold")[ПО НАУЧНО-ИССЛЕДОВАТЕЛЬСКОЙ РАБОТЕ]
     #v(1em)
-    на тему: «#topic»
+    на тему: #text(weight: "bold")[«#topic»]
     #v(1em)
-    #semester \
+    #text(size: 16pt, weight: "bold")[#semester]
+    #v(0.4em)
     #year уч. год.
   ]
-  v(5em)
-  let signature(role, hint, name) = grid(
-    columns: (auto, 1fr, auto),
-    column-gutter: 8pt,
-    role, [#box(width: 3.5cm, repeat[\_]) / #name /], [],
+  v(2.5em)
+  let signature(role, hint-right, name) = grid(
+    columns: (5.8cm, 3.6cm, 1fr),
+    column-gutter: 6pt,
+    row-gutter: 2pt,
+    text(weight: "bold", role),
+    align(center)[#box(width: 3.1cm, repeat[\_]) /],
+    align(center)[#name /],
+
+    [],
+    align(center, text(size: 8pt)[подпись]),
+    align(center, text(size: 8pt, hint-right)),
   )
-  signature([Студент], [], student)
-  v(1.5em)
-  signature([Руководитель НИР], [], supervisor)
-  v(3em)
-  [Оценка: #box(width: 9cm, repeat[\_])]
+  signature([Студент], [Фамилия И.О.], student)
   v(1em)
-  [Дата защиты: #box(width: 8.2cm, repeat[\_])]
-  v(3em)
-  [Утвердил: \ Председатель комиссии #box(width: 3.5cm, repeat[\_]) / #box(width: 4cm, repeat[\_]) /]
+  signature([Руководитель НИР], [должность, уч. степ. Фамилия И.О.], supervisor)
+  v(2em)
+  text(weight: "bold")[Оценка: #box(width: 9.5cm, repeat[\_])]
+  v(0.8em)
+  text(weight: "bold")[Дата защиты: #box(width: 8.2cm, repeat[\_])]
+  v(2em)
+  text(size: 15pt, weight: "bold")[Утвердил:]
+  v(0.5em)
+  signature(
+    [Председатель комиссии],
+    [Фамилия И.О.],
+    [#box(width: 6.2cm, repeat[\_])],
+  )
   v(1fr)
-  align(center)[Москва #city-year]
+  align(center, text(weight: "bold")[Москва #city-year])
   pagebreak()
 }
 

@@ -6,3 +6,4 @@ data/
 .vale/styles/.vale-config/
 report/fixtures/out/
 mutants.out*/
+docs/research/experiments/*/target/

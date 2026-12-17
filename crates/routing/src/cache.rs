@@ -144,6 +144,11 @@ pub(crate) fn load_ch_cache(
     if raw_shortcuts > total_arcs {
         return Err(corrupted("число шорткатов превышает общее число дуг CH"));
     }
+    if raw_nodes == 0 && (raw_up != 0 || raw_down != 0 || raw_shortcuts != 0) {
+        return Err(corrupted(
+            "пустой граф CH не может содержать дуги или шорткаты",
+        ));
+    }
 
     let offsets_len_u64 = if raw_nodes == 0 { 0 } else { raw_nodes + 1 };
     let expected_len = expected_ch_file_bytes(raw_nodes, offsets_len_u64, raw_up, raw_down)?;
@@ -186,6 +191,11 @@ fn open_writer(
     magic: [u8; 8],
     snapshot_hash: [u8; 32],
 ) -> Result<BufWriter<File>, CacheError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
     let mut writer = BufWriter::new(File::create(path)?);
     writer.write_all(&magic)?;
     writer.write_all(&CACHE_VERSION.to_le_bytes())?;
@@ -277,6 +287,9 @@ fn validate_upward_csr(
     arc_count: u32,
 ) -> Result<(), CacheError> {
     if ranks.is_empty() {
+        if arc_count != 0 {
+            return Err(corrupted("пустой CSR в кэше CH не может содержать дуги"));
+        }
         return Ok(());
     }
     if first_out[0] != 0 || first_out[ranks.len()] != arc_count {

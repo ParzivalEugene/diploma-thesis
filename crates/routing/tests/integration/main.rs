@@ -6,3 +6,4 @@ mod ch_potentials;
 mod dijkstra;
 mod fixtures;
 mod landmarks;
+mod traced;

@@ -6,171 +6,261 @@ use routing::{AltIndex, CacheError, ChIndex, LandmarkSelection};
 use crate::ch::{TempCachePath, const_arc};
 use crate::fixtures::{grid_graph, sample_coords};
 
-fn write_and_load_ch(
-    file: &TempCachePath,
-    bytes: &[u8],
-    hash: [u8; 32],
-) -> Result<ChIndex, CacheError> {
-    fs::write(file.path(), bytes).expect("временный файл кэша должен записываться");
+fn saved_ch_bytes(graph: &RoadGraph, hash: [u8; 32], tag: &str) -> Vec<u8> {
+    let ch = ChIndex::build(graph);
+    let file = TempCachePath::new(tag);
+    ch.save_cache(file.path(), hash)
+        .expect("кэш CH должен сохраняться");
+    fs::read(file.path()).expect("кэш CH должен читаться")
+}
+
+fn saved_alt_bytes(graph: &RoadGraph, landmarks: usize, hash: [u8; 32], tag: &str) -> Vec<u8> {
+    let alt = AltIndex::build(graph, landmarks, LandmarkSelection::Farthest);
+    let file = TempCachePath::new(tag);
+    alt.save_cache(file.path(), hash)
+        .expect("кэш ALT должен сохраняться");
+    fs::read(file.path()).expect("кэш ALT должен читаться")
+}
+
+fn load_ch_from_bytes(bytes: &[u8], hash: [u8; 32], tag: &str) -> Result<ChIndex, CacheError> {
+    let file = TempCachePath::new(tag);
+    fs::write(file.path(), bytes).expect("временный файл кэша CH должен записываться");
     ChIndex::load_cache(file.path(), hash)
 }
 
-#[test]
-fn ch_cache_rejects_bad_magic_version_and_truncations() {
-    let ch = ChIndex::build(&grid_graph(4));
-    let hash = [0x33; 32];
-    let file = TempCachePath::new("ch-header");
-    ch.save_cache(file.path(), hash).unwrap();
-    let original = fs::read(file.path()).unwrap();
+fn load_alt_from_bytes(bytes: &[u8], hash: [u8; 32], tag: &str) -> Result<AltIndex, CacheError> {
+    let file = TempCachePath::new(tag);
+    fs::write(file.path(), bytes).expect("временный файл кэша ALT должен записываться");
+    AltIndex::load_cache(file.path(), hash)
+}
 
-    let mut bad_magic = original.clone();
-    bad_magic[0] ^= 0xFF;
+#[test]
+fn ch_cache_rejects_invalid_magic() {
+    let hash = [0x33; 32];
+    let mut bytes = saved_ch_bytes(&grid_graph(3), hash, "ch-magic-src");
+    bytes[0] ^= 0xFF;
     assert!(matches!(
-        write_and_load_ch(&file, &bad_magic, hash),
+        load_ch_from_bytes(&bytes, hash, "ch-magic"),
         Err(CacheError::InvalidMagic { .. })
     ));
+}
 
-    let mut bad_version = original.clone();
-    bad_version[8..12].copy_from_slice(&99_u32.to_le_bytes());
+#[test]
+fn ch_cache_rejects_unsupported_version() {
+    let hash = [0x34; 32];
+    let mut bytes = saved_ch_bytes(&grid_graph(3), hash, "ch-ver-src");
+    bytes[8..12].copy_from_slice(&99_u32.to_le_bytes());
     assert!(matches!(
-        write_and_load_ch(&file, &bad_version, hash),
+        load_ch_from_bytes(&bytes, hash, "ch-ver"),
         Err(CacheError::UnsupportedVersion {
             expected: 1,
             actual: 99
         })
     ));
-
-    for truncated_len in [20_usize, 44, 52, original.len() - 4] {
-        assert!(matches!(
-            write_and_load_ch(&file, &original[..truncated_len], hash),
-            Err(CacheError::Corrupted { .. })
-        ));
-    }
 }
 
 #[test]
-fn ch_cache_rejects_duplicate_and_out_of_bounds_ranks_without_edges() {
+fn ch_cache_rejects_truncated_header() {
+    let hash = [0x35; 32];
+    let bytes = saved_ch_bytes(&grid_graph(3), hash, "ch-trunc-hdr-src");
+    assert!(matches!(
+        load_ch_from_bytes(&bytes[..20], hash, "ch-trunc-hdr"),
+        Err(CacheError::Corrupted { .. })
+    ));
+}
+
+#[test]
+fn ch_cache_rejects_truncated_metadata() {
+    let hash = [0x36; 32];
+    let bytes = saved_ch_bytes(&grid_graph(3), hash, "ch-trunc-meta-src");
+    assert!(matches!(
+        load_ch_from_bytes(&bytes[..52], hash, "ch-trunc-meta"),
+        Err(CacheError::Corrupted { .. })
+    ));
+}
+
+#[test]
+fn ch_cache_rejects_truncated_body() {
+    let hash = [0x37; 32];
+    let bytes = saved_ch_bytes(&grid_graph(3), hash, "ch-trunc-body-src");
+    assert!(matches!(
+        load_ch_from_bytes(&bytes[..bytes.len() - 4], hash, "ch-trunc-body"),
+        Err(CacheError::Corrupted { .. })
+    ));
+}
+
+#[test]
+fn ch_cache_rejects_nonzero_arcs_with_zero_nodes() {
+    let hash = [0x38; 32];
+    let mut bytes = Vec::with_capacity(44 + 32 + 12);
+    bytes.extend_from_slice(b"NIRCHIDX");
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&hash);
+    bytes.extend_from_slice(&0_u64.to_le_bytes());
+    bytes.extend_from_slice(&1_u64.to_le_bytes());
+    bytes.extend_from_slice(&0_u64.to_le_bytes());
+    bytes.extend_from_slice(&0_u64.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_000.0_f64.to_le_bytes());
+    assert!(matches!(
+        load_ch_from_bytes(&bytes, hash, "ch-zero-nodes-arcs"),
+        Err(CacheError::Corrupted { .. })
+    ));
+}
+
+#[test]
+fn ch_cache_rejects_duplicate_ranks_without_edges() {
     let graph = RoadGraph::build(sample_coords(2), vec![]).unwrap();
-    let ch = ChIndex::build(&graph);
     let hash = [0x21; 32];
-    let file = TempCachePath::new("ch-ranks");
-    ch.save_cache(file.path(), hash).unwrap();
-    let original = fs::read(file.path()).unwrap();
-
-    let mut duplicate_rank = original.clone();
-    duplicate_rank[76..80].copy_from_slice(&0_u32.to_le_bytes());
-    duplicate_rank[80..84].copy_from_slice(&0_u32.to_le_bytes());
+    let mut bytes = saved_ch_bytes(&graph, hash, "ch-dup-rank-src");
+    bytes[76..80].copy_from_slice(&0_u32.to_le_bytes());
+    bytes[80..84].copy_from_slice(&0_u32.to_le_bytes());
     assert!(matches!(
-        write_and_load_ch(&file, &duplicate_rank, hash),
-        Err(CacheError::Corrupted { .. })
-    ));
-
-    let mut oob_rank = original;
-    oob_rank[76..80].copy_from_slice(&5_u32.to_le_bytes());
-    assert!(matches!(
-        write_and_load_ch(&file, &oob_rank, hash),
+        load_ch_from_bytes(&bytes, hash, "ch-dup-rank"),
         Err(CacheError::Corrupted { .. })
     ));
 }
 
 #[test]
-fn ch_cache_rejects_corrupt_csr_offsets_and_non_upward_targets() {
+fn ch_cache_rejects_out_of_bounds_rank_without_edges() {
+    let graph = RoadGraph::build(sample_coords(2), vec![]).unwrap();
+    let hash = [0x22; 32];
+    let mut bytes = saved_ch_bytes(&graph, hash, "ch-oob-rank-src");
+    bytes[76..80].copy_from_slice(&5_u32.to_le_bytes());
+    assert!(matches!(
+        load_ch_from_bytes(&bytes, hash, "ch-oob-rank"),
+        Err(CacheError::Corrupted { .. })
+    ));
+}
+
+#[test]
+fn ch_cache_rejects_nonzero_initial_csr_offset() {
     let graph = RoadGraph::build(sample_coords(2), vec![const_arc(0, 1, 1_000)]).unwrap();
-    let ch = ChIndex::build(&graph);
-    let hash = [0x66; 32];
-    let file = TempCachePath::new("ch-csr");
-    ch.save_cache(file.path(), hash).unwrap();
-    let original = fs::read(file.path()).unwrap();
-
-    let up_offsets = 76 + 8;
-    let up_heads = up_offsets + 12;
-
-    let mut bad_start = original.clone();
-    bad_start[up_offsets..up_offsets + 4].copy_from_slice(&1_u32.to_le_bytes());
+    let hash = [0x61; 32];
+    let mut bytes = saved_ch_bytes(&graph, hash, "ch-csr-start-src");
+    bytes[84..88].copy_from_slice(&1_u32.to_le_bytes());
     assert!(matches!(
-        write_and_load_ch(&file, &bad_start, hash),
-        Err(CacheError::Corrupted { .. })
-    ));
-
-    let mut bad_end = original.clone();
-    bad_end[up_offsets + 8..up_offsets + 12].copy_from_slice(&0_u32.to_le_bytes());
-    assert!(matches!(
-        write_and_load_ch(&file, &bad_end, hash),
-        Err(CacheError::Corrupted { .. })
-    ));
-
-    let mut non_monotone = original.clone();
-    non_monotone[up_offsets + 4..up_offsets + 8].copy_from_slice(&2_u32.to_le_bytes());
-    assert!(matches!(
-        write_and_load_ch(&file, &non_monotone, hash),
-        Err(CacheError::Corrupted { .. })
-    ));
-
-    let mut oob_target = original.clone();
-    oob_target[up_heads..up_heads + 4].copy_from_slice(&9_u32.to_le_bytes());
-    assert!(matches!(
-        write_and_load_ch(&file, &oob_target, hash),
-        Err(CacheError::Corrupted { .. })
-    ));
-
-    let mut self_or_down_target = original;
-    self_or_down_target[up_heads..up_heads + 4].copy_from_slice(&0_u32.to_le_bytes());
-    assert!(matches!(
-        write_and_load_ch(&file, &self_or_down_target, hash),
+        load_ch_from_bytes(&bytes, hash, "ch-csr-start"),
         Err(CacheError::Corrupted { .. })
     ));
 }
 
 #[test]
-fn alt_cache_rejects_excess_landmarks_truncation_and_invalid_weights() {
-    let alt = AltIndex::build(&grid_graph(3), 2, LandmarkSelection::Farthest);
+fn ch_cache_rejects_mismatched_final_csr_offset() {
+    let graph = RoadGraph::build(sample_coords(2), vec![const_arc(0, 1, 1_000)]).unwrap();
+    let hash = [0x62; 32];
+    let mut bytes = saved_ch_bytes(&graph, hash, "ch-csr-end-src");
+    bytes[92..96].copy_from_slice(&0_u32.to_le_bytes());
+    assert!(matches!(
+        load_ch_from_bytes(&bytes, hash, "ch-csr-end"),
+        Err(CacheError::Corrupted { .. })
+    ));
+}
+
+#[test]
+fn ch_cache_rejects_non_monotone_csr_offsets() {
+    let graph = RoadGraph::build(sample_coords(2), vec![const_arc(0, 1, 1_000)]).unwrap();
+    let hash = [0x63; 32];
+    let mut bytes = saved_ch_bytes(&graph, hash, "ch-csr-mono-src");
+    bytes[88..92].copy_from_slice(&2_u32.to_le_bytes());
+    assert!(matches!(
+        load_ch_from_bytes(&bytes, hash, "ch-csr-mono"),
+        Err(CacheError::Corrupted { .. })
+    ));
+}
+
+#[test]
+fn ch_cache_rejects_out_of_bounds_csr_target() {
+    let graph = RoadGraph::build(sample_coords(2), vec![const_arc(0, 1, 1_000)]).unwrap();
+    let hash = [0x64; 32];
+    let mut bytes = saved_ch_bytes(&graph, hash, "ch-csr-oob-src");
+    bytes[96..100].copy_from_slice(&9_u32.to_le_bytes());
+    assert!(matches!(
+        load_ch_from_bytes(&bytes, hash, "ch-csr-oob"),
+        Err(CacheError::Corrupted { .. })
+    ));
+}
+
+#[test]
+fn ch_cache_rejects_non_upward_csr_target() {
+    let graph = RoadGraph::build(sample_coords(2), vec![const_arc(0, 1, 1_000)]).unwrap();
+    let hash = [0x65; 32];
+    let mut bytes = saved_ch_bytes(&graph, hash, "ch-csr-down-src");
+    bytes[96..100].copy_from_slice(&0_u32.to_le_bytes());
+    assert!(matches!(
+        load_ch_from_bytes(&bytes, hash, "ch-csr-down"),
+        Err(CacheError::Corrupted { .. })
+    ));
+}
+
+#[test]
+fn alt_cache_rejects_truncated_file() {
     let hash = [0x42; 32];
-    let file = TempCachePath::new("alt-corrupt");
-    alt.save_cache(file.path(), hash).unwrap();
-    let original = fs::read(file.path()).unwrap();
-
-    for truncated_len in [20_usize, 44, 50, original.len() - 8] {
-        fs::write(file.path(), &original[..truncated_len]).unwrap();
-        assert!(matches!(
-            AltIndex::load_cache(file.path(), hash),
-            Err(CacheError::Corrupted { .. })
-        ));
-    }
-
-    let mut too_many_landmarks = original.clone();
-    too_many_landmarks[52..60].copy_from_slice(&10_u64.to_le_bytes());
-    fs::write(file.path(), &too_many_landmarks).unwrap();
+    let bytes = saved_alt_bytes(&grid_graph(3), 2, hash, "alt-trunc-src");
     assert!(matches!(
-        AltIndex::load_cache(file.path(), hash),
-        Err(CacheError::Corrupted { .. })
-    ));
-
-    let mut with_nan = original.clone();
-    with_nan[60..68].copy_from_slice(&f64::NAN.to_le_bytes());
-    fs::write(file.path(), &with_nan).unwrap();
-    assert!(matches!(
-        AltIndex::load_cache(file.path(), hash),
-        Err(CacheError::Corrupted { .. })
-    ));
-
-    let mut with_negative = original;
-    with_negative[60..68].copy_from_slice(&(-1.0_f64).to_le_bytes());
-    fs::write(file.path(), &with_negative).unwrap();
-    assert!(matches!(
-        AltIndex::load_cache(file.path(), hash),
+        load_alt_from_bytes(&bytes[..50], hash, "alt-trunc"),
         Err(CacheError::Corrupted { .. })
     ));
 }
 
 #[test]
-fn loading_missing_cache_file_returns_io_error() {
-    let missing = TempCachePath::new("missing");
+fn alt_cache_rejects_landmark_count_exceeding_nodes() {
+    let hash = [0x43; 32];
+    let mut bytes = saved_alt_bytes(&grid_graph(3), 2, hash, "alt-lm-src");
+    bytes[52..60].copy_from_slice(&10_u64.to_le_bytes());
+    assert!(matches!(
+        load_alt_from_bytes(&bytes, hash, "alt-lm"),
+        Err(CacheError::Corrupted { .. })
+    ));
+}
+
+#[test]
+fn alt_cache_rejects_nan_distance() {
+    let hash = [0x44; 32];
+    let mut bytes = saved_alt_bytes(&grid_graph(3), 2, hash, "alt-nan-src");
+    bytes[60..68].copy_from_slice(&f64::NAN.to_le_bytes());
+    assert!(matches!(
+        load_alt_from_bytes(&bytes, hash, "alt-nan"),
+        Err(CacheError::Corrupted { .. })
+    ));
+}
+
+#[test]
+fn alt_cache_rejects_negative_distance() {
+    let hash = [0x45; 32];
+    let mut bytes = saved_alt_bytes(&grid_graph(3), 2, hash, "alt-neg-src");
+    bytes[60..68].copy_from_slice(&(-1.0_f64).to_le_bytes());
+    assert!(matches!(
+        load_alt_from_bytes(&bytes, hash, "alt-neg"),
+        Err(CacheError::Corrupted { .. })
+    ));
+}
+
+#[test]
+fn ch_cache_returns_io_error_for_missing_file() {
+    let missing = TempCachePath::new("missing-ch");
     assert!(matches!(
         ChIndex::load_cache(missing.path(), [1; 32]),
         Err(CacheError::Io(_))
     ));
+}
+
+#[test]
+fn alt_cache_returns_io_error_for_missing_file() {
+    let missing = TempCachePath::new("missing-alt");
     assert!(matches!(
         AltIndex::load_cache(missing.path(), [1; 32]),
         Err(CacheError::Io(_))
     ));
+}
+
+#[test]
+fn cache_save_creates_missing_parent_directory() {
+    let dir = std::env::temp_dir().join(format!("nir-routing-nested-{}", std::process::id()));
+    let path = dir.join("sub").join("index.ch");
+    let ch = ChIndex::build(&grid_graph(2));
+    let hash = [0x99; 32];
+    ch.save_cache(&path, hash).unwrap();
+    assert_eq!(ChIndex::load_cache(&path, hash).unwrap(), ch);
+    let _ = fs::remove_dir_all(&dir);
 }

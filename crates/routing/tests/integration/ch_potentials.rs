@@ -1,11 +1,11 @@
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::BinaryHeap;
 
 use proptest::prelude::*;
 use road_graph::{Duration, NodeId, PERIOD_MS_U64, RoadGraph, Timestamp};
 use routing::{
     AltIndex, ChIndex, ChPotential, LandmarkSelection, TdAlt, TdChPotentials, TdDijkstra, TdRouter,
-    TracedTdRouter, verify_route,
+    verify_route,
 };
 
 use crate::fixtures::{
@@ -65,28 +65,6 @@ fn check_differential(
     }
 }
 
-fn check_traced_consistency(
-    router: &mut impl TracedTdRouter,
-    source: NodeId,
-    target: NodeId,
-    departure: Timestamp,
-) {
-    let plain = router.query(source, target, departure);
-    let traced = router.query_with_search_space(source, target, departure);
-    match (plain, traced) {
-        (None, None) => {}
-        (Some(expected), Some((actual, space))) => {
-            assert_eq!(actual, expected);
-            assert_eq!(space.len() as u64, actual.stats.settled_nodes);
-            assert_eq!(space.first().copied(), Some(source));
-            assert_eq!(space.last().copied(), Some(target));
-            let unique: HashSet<NodeId> = space.iter().copied().collect();
-            assert_eq!(unique.len(), space.len());
-        }
-        (p, t) => panic!("расхождение query ({p:?}) и query_with_search_space ({t:?})"),
-    }
-}
-
 #[test]
 fn td_ch_potentials_matches_golden_graphs() {
     check_golden_suite(|graph, s, t, dep| {
@@ -109,71 +87,69 @@ fn ch_potential_dead_end_pruning_skips_ttf_evaluation() {
 }
 
 #[test]
-fn td_ch_potentials_grid_settles_fewer_than_dijkstra_and_no_more_than_alt() {
+fn td_ch_potentials_settles_strictly_fewer_nodes_than_dijkstra_on_grid() {
     let graph = grid_graph(10);
     let ch = ChIndex::build(&graph);
-    let alt_index = AltIndex::build(&graph, 4, LandmarkSelection::Farthest);
     let dep = Timestamp::from_int_ms(0);
-
     let mut dijkstra = TdDijkstra::new(&graph);
-    let mut alt = TdAlt::new(&graph, &alt_index);
     let mut ch_pot = TdChPotentials::new(&graph, &ch);
 
     for (s, t, expected_exact_settled) in [(50_u32, 59_u32, 10_u64), (0, 99, 19), (22, 77, 11)] {
         let source = NodeId::new(s);
         let target = NodeId::new(t);
         let r_dijk = dijkstra.query(source, target, dep).unwrap();
-        let r_alt = alt.query(source, target, dep).unwrap();
         let r_ch = ch_pot.query(source, target, dep).unwrap();
 
         verify_route(&graph, source, target, dep, &r_ch).unwrap();
         assert_eq!(r_ch.arrival, r_dijk.arrival);
         assert_eq!(r_ch.stats.settled_nodes, expected_exact_settled);
         assert!(r_ch.stats.settled_nodes < r_dijk.stats.settled_nodes);
-        assert!(r_ch.stats.settled_nodes <= r_alt.stats.settled_nodes);
         assert!(r_ch.stats.relaxed_arcs < r_dijk.stats.relaxed_arcs);
         assert!(r_ch.stats.ttf_evals >= expected_exact_settled - 1);
     }
 }
 
 #[test]
-fn ch_potentials_skips_stale_heap_entry_and_equal_length_repush() {
-    let stale_graph = stale_heap_entry_graph();
-    let stale_ch = ChIndex::build(&stale_graph);
-    let mut stale_router = TdChPotentials::new(&stale_graph, &stale_ch);
-    let dep = Timestamp::from_int_ms(28_800_000);
-    let stale_route = stale_router
-        .query(NodeId::new(0), NodeId::new(3), dep)
-        .unwrap();
-    verify_route(
-        &stale_graph,
-        NodeId::new(0),
-        NodeId::new(3),
-        dep,
-        &stale_route,
-    )
-    .unwrap();
-    assert_eq!(stale_route.stats.settled_nodes, 4);
+fn td_ch_potentials_settles_no_more_nodes_than_alt_on_grid() {
+    let graph = grid_graph(10);
+    let ch = ChIndex::build(&graph);
+    let alt_index = AltIndex::build(&graph, 4, LandmarkSelection::Farthest);
+    let dep = Timestamp::from_int_ms(0);
+    let mut alt = TdAlt::new(&graph, &alt_index);
+    let mut ch_pot = TdChPotentials::new(&graph, &ch);
 
-    let diamond_graph = equal_length_diamond_graph();
-    let diamond_ch = ChIndex::build(&diamond_graph);
-    let mut diamond_router = TdChPotentials::new(&diamond_graph, &diamond_ch);
-    let diamond_route = diamond_router
-        .query(NodeId::new(0), NodeId::new(4), dep)
-        .unwrap();
-    verify_route(
-        &diamond_graph,
-        NodeId::new(0),
-        NodeId::new(4),
-        dep,
-        &diamond_route,
-    )
-    .unwrap();
-    assert!(diamond_route.stats.settled_nodes <= 5);
+    for (s, t) in [(50_u32, 59_u32), (0, 99), (22, 77)] {
+        let r_alt = alt.query(NodeId::new(s), NodeId::new(t), dep).unwrap();
+        let r_ch = ch_pot.query(NodeId::new(s), NodeId::new(t), dep).unwrap();
+        assert_eq!(r_ch.arrival, r_alt.arrival);
+        assert!(r_ch.stats.settled_nodes <= r_alt.stats.settled_nodes);
+    }
 }
 
 #[test]
-fn repeated_queries_on_same_ch_potential_and_router_match_fresh_instances() {
+fn ch_potentials_skips_stale_heap_entry_without_extra_settlement() {
+    let graph = stale_heap_entry_graph();
+    let ch = ChIndex::build(&graph);
+    let mut router = TdChPotentials::new(&graph, &ch);
+    let dep = Timestamp::from_int_ms(28_800_000);
+    let route = router.query(NodeId::new(0), NodeId::new(3), dep).unwrap();
+    verify_route(&graph, NodeId::new(0), NodeId::new(3), dep, &route).unwrap();
+    assert_eq!(route.stats.settled_nodes, 4);
+}
+
+#[test]
+fn ch_potentials_equal_length_paths_do_not_repush_settled_node() {
+    let graph = equal_length_diamond_graph();
+    let ch = ChIndex::build(&graph);
+    let mut router = TdChPotentials::new(&graph, &ch);
+    let dep = Timestamp::from_int_ms(28_800_000);
+    let route = router.query(NodeId::new(0), NodeId::new(4), dep).unwrap();
+    verify_route(&graph, NodeId::new(0), NodeId::new(4), dep, &route).unwrap();
+    assert!(route.stats.settled_nodes <= 5);
+}
+
+#[test]
+fn repeated_queries_on_same_td_ch_potentials_match_fresh_instances() {
     let graph = golden_graph("rush_hour_switches_optimal_route");
     let ch = ChIndex::build(&graph);
     let mut reused = TdChPotentials::new(&graph, &ch);
@@ -184,7 +160,12 @@ fn repeated_queries_on_same_ch_potential_and_router_match_fresh_instances() {
             fresh.query(NodeId::new(s), NodeId::new(t), Timestamp::from_int_ms(dep))
         );
     }
+}
 
+#[test]
+fn ch_potential_memoization_resets_cleanly_on_reinit() {
+    let graph = golden_graph("rush_hour_switches_optimal_route");
+    let ch = ChIndex::build(&graph);
     let mut pot = ChPotential::new(&ch);
     pot.init(NodeId::new(3));
     let first = pot.lower_bound(NodeId::new(0));
@@ -194,46 +175,6 @@ fn repeated_queries_on_same_ch_potential_and_router_match_fresh_instances() {
     pot.init(NodeId::new(0));
     assert_eq!(pot.lower_bound(NodeId::new(3)), None);
     assert_eq!(pot.lower_bound(NodeId::new(0)), Some(Duration::ZERO));
-}
-
-#[test]
-fn traced_routers_return_exact_search_space_matching_query() {
-    let graph = grid_graph(6);
-    let alt_index = AltIndex::build(&graph, 4, LandmarkSelection::Farthest);
-    let ch = ChIndex::build(&graph);
-
-    let mut dijkstra = TdDijkstra::new(&graph);
-    let mut alt = TdAlt::new(&graph, &alt_index);
-    let mut ch_pot = TdChPotentials::new(&graph, &ch);
-
-    for (s, t) in [(0_u32, 35_u32), (14, 21), (7, 7)] {
-        let dep = Timestamp::from_int_ms(10_000);
-        check_traced_consistency(&mut dijkstra, NodeId::new(s), NodeId::new(t), dep);
-        check_traced_consistency(&mut alt, NodeId::new(s), NodeId::new(t), dep);
-        check_traced_consistency(&mut ch_pot, NodeId::new(s), NodeId::new(t), dep);
-    }
-
-    let dead = dead_end_graph();
-    let dead_alt_idx = AltIndex::build(&dead, 2, LandmarkSelection::Farthest);
-    let dead_ch = ChIndex::build(&dead);
-    check_traced_consistency(
-        &mut TdDijkstra::new(&dead),
-        NodeId::new(3),
-        NodeId::new(1),
-        Timestamp::ZERO,
-    );
-    check_traced_consistency(
-        &mut TdAlt::new(&dead, &dead_alt_idx),
-        NodeId::new(3),
-        NodeId::new(1),
-        Timestamp::ZERO,
-    );
-    check_traced_consistency(
-        &mut TdChPotentials::new(&dead, &dead_ch),
-        NodeId::new(3),
-        NodeId::new(1),
-        Timestamp::ZERO,
-    );
 }
 
 #[test]
@@ -326,7 +267,7 @@ proptest! {
     }
 
     #[test]
-    fn ch_potential_is_admissible_and_consistent_across_every_arc(
+    fn ch_potential_never_overestimates_optimal_travel_time(
         graph in random_td_graph_strategy(20, 60),
         raw_s in 0_u32..20,
         raw_t in 0_u32..20,
@@ -346,6 +287,18 @@ proptest! {
                 .expect("достижимая цель не может иметь бесконечный потенциал");
             prop_assert!(h.as_ms() <= route.travel_time.as_ms() + ARRIVAL_TOL_MS);
         }
+    }
+
+    #[test]
+    fn ch_potential_is_consistent_across_every_arc(
+        graph in random_td_graph_strategy(20, 60),
+        raw_t in 0_u32..20,
+    ) {
+        let n = u32::try_from(graph.node_count()).expect("размер графа мал");
+        let target = NodeId::new(raw_t % n);
+        let ch = ChIndex::build(&graph);
+        let mut pot = ChPotential::new(&ch);
+        pot.init(target);
 
         for u in 0..n {
             let from = NodeId::new(u);

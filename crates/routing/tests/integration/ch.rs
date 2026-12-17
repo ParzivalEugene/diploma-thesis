@@ -141,7 +141,7 @@ fn witness_search_avoids_redundant_shortcut_on_three_hop_bypass() {
 }
 
 #[test]
-fn directed_cycle_counts_both_upward_and_downward_shortcuts() {
+fn directed_cycle_counts_every_shortcut_once() {
     let graph = four_node_directed_cycle_graph();
     let ch = ChIndex::build(&graph);
     assert_eq!(ch.shortcut_count(), 2);
@@ -225,44 +225,58 @@ fn zero_weight_cycle_preserves_zero_distance() {
 }
 
 #[test]
-fn ch_cache_roundtrip_and_hash_mismatch() {
-    let graph = grid_graph(6);
-    let ch = ChIndex::build(&graph);
+fn ch_cache_roundtrip_restores_identical_index() {
+    let ch = ChIndex::build(&grid_graph(6));
     let file = TempCachePath::new("ch-roundtrip");
     let hash = [0x5A; 32];
-
     ch.save_cache(file.path(), hash).unwrap();
     let loaded = ChIndex::load_cache(file.path(), hash).unwrap();
     assert_eq!(loaded, ch);
     assert_eq!(loaded.memory_bytes(), ch.memory_bytes());
     assert_eq!(loaded.shortcut_count(), ch.shortcut_count());
+}
 
-    let err = ChIndex::load_cache(file.path(), [0x5B; 32]).unwrap_err();
-    assert!(matches!(err, CacheError::HashMismatch { .. }));
-
+#[test]
+fn empty_ch_cache_roundtrip_restores_empty_index() {
     let empty = ChIndex::build(&RoadGraph::build(vec![], vec![]).unwrap());
+    let file = TempCachePath::new("ch-empty");
+    let hash = [0x5C; 32];
     empty.save_cache(file.path(), hash).unwrap();
     assert_eq!(ChIndex::load_cache(file.path(), hash).unwrap(), empty);
 }
 
 #[test]
-fn alt_cache_roundtrip_and_hash_mismatch() {
+fn ch_cache_rejects_mismatched_snapshot_hash() {
+    let ch = ChIndex::build(&grid_graph(4));
+    let file = TempCachePath::new("ch-bad-hash");
+    ch.save_cache(file.path(), [0x5A; 32]).unwrap();
+    let err = ChIndex::load_cache(file.path(), [0x5B; 32]).unwrap_err();
+    assert!(matches!(err, CacheError::HashMismatch { .. }));
+}
+
+#[test]
+fn alt_cache_roundtrip_restores_partial_landmark_index() {
     let graph = dead_end_graph();
-    let file = TempCachePath::new("alt-roundtrip");
-    let hash = [0x77; 32];
-
-    let alt_partial = AltIndex::build(&graph, 2, LandmarkSelection::Farthest);
-    alt_partial.save_cache(file.path(), hash).unwrap();
-    let loaded_partial = AltIndex::load_cache(file.path(), hash).unwrap();
-    assert_eq!(loaded_partial.landmark_count(), 2);
-
-    let alt = AltIndex::build(&graph, 4, LandmarkSelection::Farthest);
-
+    let alt = AltIndex::build(&graph, 2, LandmarkSelection::Farthest);
+    let file = TempCachePath::new("alt-partial");
+    let hash = [0x76; 32];
     alt.save_cache(file.path(), hash).unwrap();
     let loaded = AltIndex::load_cache(file.path(), hash).unwrap();
     assert_eq!(loaded.node_count(), alt.node_count());
-    assert_eq!(loaded.landmark_count(), alt.landmark_count());
+    assert_eq!(loaded.landmark_count(), 2);
     assert_eq!(loaded.memory_bytes(), alt.memory_bytes());
+}
+
+#[test]
+fn alt_cache_roundtrip_restores_full_landmark_index() {
+    let graph = dead_end_graph();
+    let alt = AltIndex::build(&graph, 4, LandmarkSelection::Farthest);
+    let file = TempCachePath::new("alt-full");
+    let hash = [0x77; 32];
+    alt.save_cache(file.path(), hash).unwrap();
+    let loaded = AltIndex::load_cache(file.path(), hash).unwrap();
+    assert_eq!(loaded.node_count(), alt.node_count());
+    assert_eq!(loaded.landmark_count(), 4);
     for u in 0..4_u32 {
         for v in 0..4_u32 {
             assert_eq!(
@@ -271,26 +285,43 @@ fn alt_cache_roundtrip_and_hash_mismatch() {
             );
         }
     }
+}
 
-    let wrong_hash = AltIndex::load_cache(file.path(), [0x78; 32]).unwrap_err();
-    assert!(matches!(wrong_hash, CacheError::HashMismatch { .. }));
-
-    let wrong_kind = ChIndex::load_cache(file.path(), hash).unwrap_err();
-    assert!(matches!(wrong_kind, CacheError::InvalidMagic { .. }));
-
+#[test]
+fn empty_alt_cache_roundtrip_restores_empty_index() {
     let empty_graph = RoadGraph::build(vec![], vec![]).unwrap();
-    let empty_alt = AltIndex::build(&empty_graph, 4, LandmarkSelection::Farthest);
-    empty_alt.save_cache(file.path(), hash).unwrap();
-    let loaded_empty = AltIndex::load_cache(file.path(), hash).unwrap();
-    assert_eq!(loaded_empty.node_count(), 0);
-    assert_eq!(loaded_empty.landmark_count(), 0);
+    let alt = AltIndex::build(&empty_graph, 4, LandmarkSelection::Farthest);
+    let file = TempCachePath::new("alt-empty");
+    let hash = [0x79; 32];
+    alt.save_cache(file.path(), hash).unwrap();
+    let loaded = AltIndex::load_cache(file.path(), hash).unwrap();
+    assert_eq!(loaded.node_count(), 0);
+    assert_eq!(loaded.landmark_count(), 0);
+}
+
+#[test]
+fn alt_cache_rejects_mismatched_snapshot_hash() {
+    let alt = AltIndex::build(&dead_end_graph(), 2, LandmarkSelection::Farthest);
+    let file = TempCachePath::new("alt-bad-hash");
+    alt.save_cache(file.path(), [0x77; 32]).unwrap();
+    let err = AltIndex::load_cache(file.path(), [0x78; 32]).unwrap_err();
+    assert!(matches!(err, CacheError::HashMismatch { .. }));
+}
+
+#[test]
+fn ch_cache_rejects_alt_cache_magic() {
+    let alt = AltIndex::build(&dead_end_graph(), 2, LandmarkSelection::Farthest);
+    let file = TempCachePath::new("alt-as-ch");
+    let hash = [0x7A; 32];
+    alt.save_cache(file.path(), hash).unwrap();
+    let err = ChIndex::load_cache(file.path(), hash).unwrap_err();
+    assert!(matches!(err, CacheError::InvalidMagic { .. }));
 }
 
 #[test]
 #[should_panic(expected = "вне диапазона")]
 fn ch_rank_panics_on_out_of_bounds_node() {
-    let graph = grid_graph(2);
-    let ch = ChIndex::build(&graph);
+    let ch = ChIndex::build(&grid_graph(2));
     let _ = ch.rank(NodeId::new(9));
 }
 

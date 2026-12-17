@@ -1,0 +1,27 @@
+[package]
+name = "network-import"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+crc32fast = "1"
+osmpbf = "0.3"
+parqour = { version = "0.1", default-features = false, features = ["snappy", "gzip", "zstd", "lz4"] }
+road-graph = { path = "../road-graph" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+
+[dev-dependencies]
+proptest = "1"
+routing = { path = "../routing" }
+tempfile = "3"
+
+[lints]
+workspace = true

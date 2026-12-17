@@ -1,6 +1,174 @@
 dijkstra1959:
-  text: "Dijkstra E. W. A note on two problems in connexion with graphs // Numerische Mathematik. 1959. Vol. 1. P. 269–271."
+  text: "Dijkstra E. W. A note on two problems in connexion with graphs \\/\\/ Numerische Mathematik. 1959. Vol. 1, No. 1. P. 269–271. DOI: 10.1007\\/BF01386390."
   lang: en
   kind: print
   doi: 10.1007/BF01386390
-  read: false
+  read: true
+
+cooke1966:
+  text: "Cooke K. L., Halsey E. The shortest route through a network with time-dependent internodal transit times \\/\\/ Journal of Mathematical Analysis and Applications. 1966. Vol. 14, No. 3. P. 493–498. DOI: 10.1016\\/0022-247X(66)90009-6."
+  lang: en
+  kind: print
+  doi: 10.1016/0022-247X(66)90009-6
+  read: true
+
+hart1968:
+  text: "Hart P. E., Nilsson N. J., Raphael B. A formal basis for the heuristic determination of minimum cost paths \\/\\/ IEEE Transactions on Systems Science and Cybernetics. 1968. Vol. 4, No. 2. P. 100–107. DOI: 10.1109\\/TSSC.1968.300136."
+  lang: en
+  kind: print
+  doi: 10.1109/TSSC.1968.300136
+  read: true
+
+orda1990:
+  text: "Orda A., Rom R. Shortest-path and minimum-delay algorithms in networks with time-dependent edge-length \\/\\/ Journal of the ACM. 1990. Vol. 37, No. 3. P. 607–625. DOI: 10.1145\\/79147.214078."
+  lang: en
+  kind: print
+  doi: 10.1145/79147.214078
+  read: true
+
+dean2004:
+  text: "Dean B. C. Shortest paths in FIFO time-dependent networks: Theory and algorithms : Technical Report. Cambridge, MA : Massachusetts Institute of Technology, 2004. 16 p. URL: https:\\/\\/people.computing.clemson.edu\\/\\~bcdean\\/tdsp.pdf (дата обращения: 17.12.2026)."
+  lang: en
+  kind: web
+  url: https://people.computing.clemson.edu/~bcdean/tdsp.pdf
+  read: true
+
+foschini2014:
+  text: "Foschini L., Hershberger J., Suri S. On the complexity of time-dependent shortest paths \\/\\/ Algorithmica. 2014. Vol. 68, No. 4. P. 1075–1097. DOI: 10.1007\\/s00453-012-9714-7."
+  lang: en
+  kind: print
+  doi: 10.1007/s00453-012-9714-7
+  read: true
+
+goldberg2005:
+  text: "Goldberg A. V., Harrelson C. Computing the shortest path: A\\* search meets graph theory \\/\\/ Proceedings of the 16th Annual ACM-SIAM Symposium on Discrete Algorithms (SODA 2005). Philadelphia : SIAM, 2005. P. 156–165."
+  lang: en
+  kind: print
+  url: https://www.cs.princeton.edu/courses/archive/spr06/cos423/Handouts/GH05.pdf
+  read: true
+
+delling2009:
+  text: "Delling D., Wagner D. Time-dependent route planning \\/\\/ Robust and Online Large-Scale Optimization : Models and Techniques for Transportation Systems \\/ ed. by R. K. Ahuja, R. H. Möhring, C. D. Zaroliagis. Berlin ; Heidelberg : Springer, 2009. P. 207–230. (Lecture Notes in Computer Science ; vol. 5868). DOI: 10.1007\\/978-3-642-05465-5\\_8."
+  lang: en
+  kind: print
+  doi: 10.1007/978-3-642-05465-5_8
+  read: true
+
+delling2009diss:
+  text: "Delling D. Engineering and augmenting route planning algorithms : PhD Dissertation. Karlsruhe : Universität Fridericiana zu Karlsruhe (TH), 2009. 166 p. URL: https:\\/\\/publikationen.bibliothek.kit.edu\\/1000011046 (дата обращения: 17.12.2026)."
+  lang: en
+  kind: web
+  url: https://publikationen.bibliothek.kit.edu/1000011046
+  read: true
+
+geisberger2012:
+  text: "Exact routing in large road networks using contraction hierarchies \\/ R. Geisberger, P. Sanders, D. Schultes, C. Vetter \\/\\/ Transportation Science. 2012. Vol. 46, No. 3. P. 388–404. DOI: 10.1287\\/trsc.1110.0401."
+  lang: en
+  kind: print
+  doi: 10.1287/trsc.1110.0401
+  read: true
+
+batz2013:
+  text: "Minimum time-dependent travel times with contraction hierarchies \\/ G. V. Batz, R. Geisberger, P. Sanders, C. Vetter \\/\\/ ACM Journal of Experimental Algorithmics. 2013. Vol. 18. Art. 1.4. DOI: 10.1145\\/2444016.2444020."
+  lang: en
+  kind: print
+  doi: 10.1145/2444016.2444020
+  read: true
+
+dibbelt2016:
+  text: "Dibbelt J., Strasser B., Wagner D. Customizable contraction hierarchies \\/\\/ ACM Journal of Experimental Algorithmics. 2016. Vol. 21. P. 1–49. DOI: 10.1145\\/2886843."
+  lang: en
+  kind: print
+  doi: 10.1145/2886843
+  read: true
+
+bast2016:
+  text: "Route planning in transportation networks \\/ H. Bast, D. Delling, A. Goldberg \\[et al.\\] \\/\\/ Algorithm Engineering : Selected Results and Surveys \\/ ed. by L. Kliemann, P. Sanders. Cham : Springer, 2016. P. 19–80. (Lecture Notes in Computer Science ; vol. 9220). DOI: 10.1007\\/978-3-319-49487-6\\_2."
+  lang: en
+  kind: print
+  doi: 10.1007/978-3-319-49487-6_2
+  read: true
+
+strasser2021catchup:
+  text: "Strasser B., Wagner D., Zeitz T. Space-efficient, fast and exact routing in time-dependent road networks \\/\\/ Algorithms. 2021. Vol. 14, No. 3. Art. 90. DOI: 10.3390\\/a14030090."
+  lang: en
+  kind: print
+  doi: 10.3390/a14030090
+  read: true
+
+strasser2022chpot:
+  text: "Strasser B., Zeitz T. Using incremental many-to-one queries to build a fast and tight heuristic for A\\* in road networks \\/\\/ ACM Journal of Experimental Algorithmics. 2022. Vol. 27. P. 1–28. DOI: 10.1145\\/3571282."
+  lang: en
+  kind: print
+  doi: 10.1145/3571282
+  read: true
+
+hamilton2017:
+  text: "Hamilton W. L., Ying R., Leskovec J. Inductive representation learning on large graphs \\/\\/ Advances in Neural Information Processing Systems (NeurIPS 2017). 2017. Vol. 30. P. 1024–1034."
+  lang: en
+  kind: print
+  url: https://arxiv.org/abs/1706.02216
+  read: true
+
+qi2020:
+  text: "A learning based approach to predict shortest-path distances \\/ J. Qi, W. Wang, R. Zhang, Z. Zhao \\/\\/ Proceedings of the 23rd International Conference on Extending Database Technology (EDBT 2020). OpenProceedings, 2020. P. 367–370. DOI: 10.5441\\/002\\/edbt.2020.34."
+  lang: en
+  kind: print
+  doi: 10.5441/002/edbt.2020.34
+  read: true
+
+derrowpinion2021:
+  text: "ETA prediction with graph neural networks in Google Maps \\/ A. Derrow-Pinion, J. She, D. Wong \\[et al.\\] \\/\\/ Proceedings of the 30th ACM International Conference on Information and Knowledge Management (CIKM 2021). New York : ACM, 2021. P. 3767–3776. DOI: 10.1145\\/3459637.3481916."
+  lang: en
+  kind: print
+  doi: 10.1145/3459637.3481916
+  read: true
+
+yonetani2021:
+  text: "Path planning using Neural A\\* search \\/ R. Yonetani, T. Taniai, M. Barekatain, M. Nishimura, A. Kanezaki \\/\\/ Proceedings of the 38th International Conference on Machine Learning (ICML 2021). PMLR, 2021. Vol. 139. P. 12029–12039."
+  lang: en
+  kind: print
+  url: https://arxiv.org/abs/2009.07476
+  read: true
+
+pandy2022phil:
+  text: "Learning graph search heuristics \\/ M. Pándy, W. Qiu, G. Corso \\[et al.\\] \\/\\/ Proceedings of the First Learning on Graphs Conference (LoG 2022). PMLR, 2022. Vol. 198. P. 10:1–10:13."
+  lang: en
+  kind: print
+  url: https://arxiv.org/abs/2212.03978
+  read: true
+
+velikonivtsev2025:
+  text: "Metropolis-scale road network datasets for fine-grained urban traffic modeling \\/ F. Velikonivtsev, O. Platonov, E. Alimaskina, G. Bazhenov, L. Prokhorenkova \\/\\/ arXiv preprint arXiv:2510.02278. 2025. 33 p. URL: https:\\/\\/arxiv.org\\/abs\\/2510.02278 (дата обращения: 17.12.2026)."
+  lang: en
+  kind: web
+  url: https://arxiv.org/abs/2510.02278
+  read: true
+
+romano2019:
+  text: "Romano Y., Patterson E., Candès E. J. Conformalized quantile regression \\/\\/ Advances in Neural Information Processing Systems (NeurIPS 2019). 2019. Vol. 32. P. 3538–3548."
+  lang: en
+  kind: print
+  url: https://arxiv.org/abs/1905.03222
+  read: true
+
+angelopoulos2023:
+  text: "Angelopoulos A. N., Bates S. Conformal prediction: A gentle introduction \\/\\/ Foundations and Trends in Machine Learning. 2023. Vol. 16, No. 4. P. 494–591. DOI: 10.1561\\/2200000101."
+  lang: en
+  kind: print
+  doi: 10.1561/2200000101
+  read: true
+
+mytkowicz2009:
+  text: "Producing wrong data without doing anything obviously wrong! \\/ T. Mytkowicz, A. Diwan, M. Hauswirth, P. F. Sweeney \\/\\/ Proceedings of the 14th International Conference on Architectural Support for Programming Languages and Operating Systems (ASPLOS 2009). New York : ACM, 2009. P. 265–276. DOI: 10.1145\\/1508244.1508275."
+  lang: en
+  kind: print
+  doi: 10.1145/1508244.1508275
+  read: true
+
+agafonov2016:
+  text: "Агафонов А. А., Мясников В. В. Метод определения надёжного кратчайшего пути в зависящей от времени стохастической сети и его применение в геоинформационных задачах управления транспортом \\/\\/ Компьютерная оптика. 2016. Т. 40, № 2. С. 275–283. DOI: 10.18287\\/2412-6179-2016-40-2-275-283."
+  lang: ru
+  kind: print
+  doi: 10.18287/2412-6179-2016-40-2-275-283
+  read: true

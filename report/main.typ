@@ -30,6 +30,8 @@
 #source-list()
 #metadata(none) <report-end>
 
+#include "chapters/08-appendix.typ"
+
 #let report-facts() = {
   let page-of(target) = query(target).first().location().page()
   let figures = query(figure)

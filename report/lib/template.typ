@@ -89,11 +89,16 @@
   ..cells,
 ) = {
   let continuation = context {
-    let first = query(selector(label(label-name))).first().location().page()
+    let target = query(selector(label(label-name))).first()
+    let first = target.location().page()
     if here().page() != first {
+      let num = numbering(
+        target.numbering,
+        ..target.counter.at(target.location()),
+      )
       pad(bottom: 6pt, std.align(
         left,
-      )[Продолжение таблицы #counter(figure.where(kind: table)).display()])
+      )[Продолжение таблицы #num])
     }
   }
   let column-count = if type(columns) == array { columns.len() } else {
@@ -212,4 +217,24 @@
 
 #let start-numbering() = {
   set page(numbering: "1", number-align: center)
+}
+
+#let appendix(letter, title, body) = {
+  pagebreak(weak: true)
+  counter(figure.where(kind: table)).update(0)
+  counter(figure.where(kind: image)).update(0)
+  set figure(numbering: n => letter + "." + str(n))
+  {
+    show heading.where(level: 1): _ => {
+      set text(size: body-size, weight: "bold", hyphenate: false)
+      set par(justify: false, first-line-indent: 0pt, leading: 0.45em)
+      block(below: 1.2em, width: 100%, align(center)[
+        ПРИЛОЖЕНИЕ #letter \
+        #v(0.35em)
+        #title
+      ])
+    }
+    heading(level: 1, numbering: none)[Приложение #letter #title]
+  }
+  body
 }

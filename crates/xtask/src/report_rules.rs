@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 pub const POINTS_PER_MM: f64 = 72.0 / 25.4;
 pub const MARGIN_LEFT_MM: f64 = 30.0;
 pub const MARGIN_RIGHT_MM: f64 = 15.0;
@@ -8,7 +10,7 @@ pub const MARGIN_TOLERANCE_POINTS: f64 = 2.0;
 
 const BODY_LINE_MIN_WIDTH_SHARE: f64 = 0.8;
 
-const ALLOWED_FONT_MARKERS: [&str; 2] = ["TimesNewRoman", "STIXTwoMath"];
+const ALLOWED_FONT_MARKERS: [&str; 3] = ["TimesNewRoman", "STIXTwoMath", "CourierNew"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextLine {
@@ -147,26 +149,47 @@ fn is_page_number(line: &TextLine, bottom: f64) -> bool {
 }
 
 pub fn share_of_characters_at_size(pdftohtml_xml: &str, size: u32) -> Option<f64> {
+    character_size_share(pdftohtml_xml, size, None)
+}
+
+pub fn share_of_characters_at_size_on_pages(
+    pdftohtml_xml: &str,
+    size: u32,
+    pages: &RangeInclusive<usize>,
+) -> Option<f64> {
+    character_size_share(pdftohtml_xml, size, Some(pages))
+}
+
+fn character_size_share(
+    pdftohtml_xml: &str,
+    size: u32,
+    pages: Option<&RangeInclusive<usize>>,
+) -> Option<f64> {
     let mut fonts = std::collections::BTreeMap::new();
+    let mut current_page: Option<usize> = None;
     let mut at_size = 0usize;
     let mut total = 0usize;
+    let target_size = size.to_string();
     for raw in pdftohtml_xml.lines() {
         let line = raw.trim();
-        if line.starts_with("<fontspec ") {
+        if let Some(page_pos) = line.find("<page ") {
+            current_page =
+                text_attribute(&line[page_pos..], "number").and_then(|value| value.parse().ok());
+        } else if line.starts_with("</page>") {
+            current_page = None;
+        } else if line.starts_with("<fontspec ") {
             if let (Some(id), Some(font_size)) =
                 (text_attribute(line, "id"), text_attribute(line, "size"))
             {
                 fonts.insert(id.to_owned(), font_size.to_owned());
             }
         } else if line.starts_with("<text ")
+            && pages.is_none_or(|range| current_page.is_some_and(|page| range.contains(&page)))
             && let Some(font) = text_attribute(line, "font")
         {
             let characters = tag_free_length(line);
             total += characters;
-            if fonts
-                .get(font)
-                .is_some_and(|value| value == &size.to_string())
-            {
+            if fonts.get(font).is_some_and(|value| value == &target_size) {
                 at_size += characters;
             }
         }

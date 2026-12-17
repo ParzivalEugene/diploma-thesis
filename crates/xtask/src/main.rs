@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -146,7 +147,11 @@ impl Checklist {
     }
 }
 
-fn format_checks(pdf: &Path, list: &mut Checklist) -> Result<()> {
+fn format_checks(
+    pdf: &Path,
+    body_font_pages: Option<&RangeInclusive<usize>>,
+    list: &mut Checklist,
+) -> Result<()> {
     let path = pdf.to_str().context("путь не UTF-8")?;
 
     let fonts = report_rules::disallowed_fonts(&tool_output("pdffonts", &[path])?);
@@ -158,9 +163,9 @@ fn format_checks(pdf: &Path, list: &mut Checklist) -> Result<()> {
 
     let layout = tool_output("pdftotext", &["-bbox-layout", path, "-"])?;
     let pages = report_rules::parse_bbox_layout(&layout);
-    let body = pages.get(1..).unwrap_or_default();
+    let after_title = pages.get(1..).unwrap_or_default();
 
-    let pitch = report_rules::median_line_pitch(body);
+    let pitch = report_rules::median_line_pitch(after_title);
     let pitch_ok =
         pitch.is_some_and(|value| (value - LINE_PITCH_POINTS).abs() <= LINE_PITCH_TOLERANCE);
     list.record(
@@ -169,7 +174,7 @@ fn format_checks(pdf: &Path, list: &mut Checklist) -> Result<()> {
         &format!("медиана шага {pitch:?} pt, нужно {LINE_PITCH_POINTS}"),
     );
 
-    let margins: Vec<String> = body
+    let margins: Vec<String> = after_title
         .iter()
         .enumerate()
         .flat_map(|(index, page)| report_rules::margin_violations(index + 2, page))
@@ -184,7 +189,12 @@ fn format_checks(pdf: &Path, list: &mut Checklist) -> Result<()> {
     );
 
     let html = tool_output("pdftohtml", &["-xml", "-stdout", "-i", "-zoom", "1", path])?;
-    let share = report_rules::share_of_characters_at_size(&html, BODY_FONT_SIZE);
+    let share = match body_font_pages {
+        Some(range) => {
+            report_rules::share_of_characters_at_size_on_pages(&html, BODY_FONT_SIZE, range)
+        }
+        None => report_rules::share_of_characters_at_size(&html, BODY_FONT_SIZE),
+    };
     list.record(
         "кегль 14",
         share.is_some_and(|value| value >= MIN_BODY_FONT_SHARE),
@@ -196,7 +206,7 @@ fn format_checks(pdf: &Path, list: &mut Checklist) -> Result<()> {
 fn report_format_check(input: &Path) -> Result<()> {
     let pdf = compile_report(input)?;
     let mut list = Checklist::default();
-    format_checks(&pdf, &mut list)?;
+    format_checks(&pdf, None, &mut list)?;
     list.finish()
 }
 
@@ -212,9 +222,6 @@ struct Facts {
 
 fn report_check(input: &Path) -> Result<()> {
     let pdf = compile_report(input)?;
-    let mut list = Checklist::default();
-    format_checks(&pdf, &mut list)?;
-
     let source = input.to_str().context("путь не UTF-8")?;
     let facts: Facts = serde_json::from_str(&tool_output(
         "typst",
@@ -228,6 +235,10 @@ fn report_check(input: &Path) -> Result<()> {
         ],
     )?)
     .context("разбор report-facts")?;
+
+    let mut list = Checklist::default();
+    let body_font_pages = (facts.report_end >= 2).then_some(2..=facts.report_end);
+    format_checks(&pdf, body_font_pages.as_ref(), &mut list)?;
 
     let body_pages = facts.report_end.saturating_sub(1);
     list.record(

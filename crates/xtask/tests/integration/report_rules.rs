@@ -1,6 +1,6 @@
 use xtask::report_rules::{
     Page, TextLine, disallowed_fonts, margin_violations, median_line_pitch, page_count,
-    parse_bbox_layout, share_of_characters_at_size,
+    parse_bbox_layout, share_of_characters_at_size, share_of_characters_at_size_on_pages,
 };
 
 const A4_WIDTH: f64 = 595.28;
@@ -30,6 +30,12 @@ fn page_count_is_read_from_pdfinfo() {
         page_count("Title: x\nPages:           34\nEncrypted: no\n"),
         Some(34)
     );
+}
+
+#[test]
+fn courier_new_is_allowed_for_appendix_listings() {
+    let output = "name type\n---- ----\nABCDEF+TimesNewRomanPSMT CID\nLLMGWK+CourierNewPSMT CID\nSTIXTwoMath-Regular CID\n";
+    assert_eq!(disallowed_fonts(output), Vec::<String>::new());
 }
 
 #[test]
@@ -113,5 +119,28 @@ fn character_share_counts_only_the_requested_size() {
 <text top="1" left="1" width="1" height="1" font="1">d</text>
 "##;
     let share = share_of_characters_at_size(xml, 14).unwrap();
+    assert!((share - 0.75).abs() < f64::EPSILON);
+}
+
+#[test]
+fn character_share_on_pages_counts_only_requested_range() {
+    let xml = r##"
+<page number="1" position="absolute">
+<fontspec id="0" size="14" family="Times" color="#000000"/>
+<fontspec id="1" size="10" family="CourierNew" color="#000000"/>
+<text top="1" left="1" width="1" height="1" font="1">titlepage</text>
+</page>
+ link to page 3 <page number="2" position="absolute">
+<text top="1" left="1" width="1" height="1" font="0">abcd</text>
+</page>
+<page number="3" position="absolute">
+<text top="1" left="1" width="1" height="1" font="0">ef</text>
+<text top="1" left="1" width="1" height="1" font="1">gh</text>
+</page>
+<page number="4" position="absolute">
+<text top="1" left="1" width="1" height="1" font="1">fn main() { println!("appendix"); }</text>
+</page>
+"##;
+    let share = share_of_characters_at_size_on_pages(xml, 14, &(2..=3)).unwrap();
     assert!((share - 0.75).abs() < f64::EPSILON);
 }

@@ -3,13 +3,15 @@ use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
 
 use crc32fast::Hasher;
-use road_graph::{ArcId, ArcInput, Coords, GraphError, NodeId, RoadGraph};
+use road_graph::{ArcId, ArcInput, Coords, GraphError, RoadGraph};
 use thiserror::Error;
 
 use crate::calibration::sha256_file;
-use crate::geo::Bbox;
+use crate::geo::{Bbox, BboxError};
 use crate::profile::{DiscreteTtf, ProfileError};
-use crate::snapshot_codec::{LoadMode, load_internal, write_header, write_payload};
+use crate::snapshot_codec::{
+    LoadMode, load_internal, write_header, write_header_prefix, write_payload,
+};
 use crate::topology::CompressedNetwork;
 
 /// Магические байты заголовка бинарного снимка дорожной сети (`NetworkSnapshot`).
@@ -43,6 +45,8 @@ pub struct SnapshotMetadata {
 }
 
 /// Отдельный слой полных полилиний дуг в формате CSR (`offsets` + плоский массив `Coords`).
+///
+/// Инвариант: полилиния каждой дуги содержит не менее 2 точек (`points(arc).len() >= 2`).
 #[derive(Debug, Clone, PartialEq)]
 #[must_use]
 pub struct ArcGeometry {
@@ -77,7 +81,7 @@ impl ArcGeometry {
         })
     }
 
-    pub(crate) fn from_raw(offsets: Box<[u32]>, points: Box<[Coords]>) -> Self {
+    pub(crate) fn from_validated_raw(offsets: Box<[u32]>, points: Box<[Coords]>) -> Self {
         Self { offsets, points }
     }
 
@@ -109,13 +113,22 @@ impl ArcGeometry {
     }
 }
 
-/// Воспроизводимый снимок дорожной сети: граф, слой геометрии дуг и метаданные (ADR 0002).
+/// Загруженный снимок дорожной сети: граф, слой геометрии дуг и метаданные (ADR 0002).
+///
+/// Не хранит дубликат дискретных профилей в памяти после загрузки с диска.
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct NetworkSnapshot {
     metadata: SnapshotMetadata,
     graph: RoadGraph,
     geometry: ArcGeometry,
+}
+
+/// Собранный снимок дорожной сети с целочисленными профилями, готовый к записи на диск.
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct BuiltSnapshot {
+    snapshot: NetworkSnapshot,
     profiles: Box<[DiscreteTtf]>,
 }
 
@@ -134,6 +147,8 @@ pub enum SnapshotError {
     ChecksumMismatch { expected: u32, actual: u32 },
     #[error("повреждённые данные снимка: {0}")]
     CorruptPayload(String),
+    #[error("некорректная область Bbox в заголовке снимка: {0}")]
+    InvalidBbox(#[from] BboxError),
     #[error("число точек геометрии превышает предел u32")]
     TooManyGeometryPoints,
     #[error("ошибка построения дорожного графа: {0}")]
@@ -148,12 +163,60 @@ impl NetworkSnapshot {
         source: SnapshotSource,
         network: &CompressedNetwork,
         profiles: Vec<DiscreteTtf>,
+    ) -> Result<BuiltSnapshot, SnapshotError> {
+        BuiltSnapshot::from_compressed(source, network, profiles)
+    }
+
+    pub fn metadata(&self) -> &SnapshotMetadata {
+        &self.metadata
+    }
+
+    pub fn graph(&self) -> &RoadGraph {
+        &self.graph
+    }
+
+    pub fn geometry(&self) -> &ArcGeometry {
+        &self.geometry
+    }
+
+    pub fn into_parts(self) -> (SnapshotMetadata, RoadGraph, ArcGeometry) {
+        (self.metadata, self.graph, self.geometry)
+    }
+
+    /// Загружает полный снимок (граф и слой геометрии дуг) с проверкой CRC32 заголовка и тела.
+    pub fn load(path: &Path) -> Result<Self, SnapshotError> {
+        let file = File::open(path)?;
+        let file_len = file.metadata()?.len();
+        let reader = BufReader::with_capacity(256 * 1024, file);
+        let (metadata, graph, geometry) = load_internal(reader, file_len, LoadMode::Full)?;
+        let geometry = geometry.expect("полная загрузка всегда возвращает слой геометрии");
+        Ok(Self {
+            metadata,
+            graph,
+            geometry,
+        })
+    }
+
+    /// Загружает только метаданные и `RoadGraph` без выделения памяти под геометрию дуг.
+    ///
+    /// Контрольная сумма CRC32 проверяется для заголовка и всего файла целиком.
+    pub fn load_graph_only(path: &Path) -> Result<(SnapshotMetadata, RoadGraph), SnapshotError> {
+        let file = File::open(path)?;
+        let file_len = file.metadata()?.len();
+        let reader = BufReader::with_capacity(256 * 1024, file);
+        let (metadata, graph, _) = load_internal(reader, file_len, LoadMode::GraphOnly)?;
+        Ok((metadata, graph))
+    }
+}
+
+impl BuiltSnapshot {
+    /// Собирает снимок из сжатой топологии и целочисленных профилей, вычисляя CRC32
+    /// по полям заголовка `0..132` и всей бинарной полезной нагрузке.
+    pub fn from_compressed(
+        source: SnapshotSource,
+        network: &CompressedNetwork,
+        profiles: Vec<DiscreteTtf>,
     ) -> Result<Self, SnapshotError> {
-        if !source.bbox.is_valid() {
-            return Err(SnapshotError::CorruptPayload(
-                "некорректный bbox в метаданных снимка".to_owned(),
-            ));
-        }
         if network.arcs.len() != profiles.len() {
             return Err(SnapshotError::CorruptPayload(
                 "число дуг не совпадает с числом профилей".to_owned(),
@@ -182,8 +245,8 @@ impl NetworkSnapshot {
             }
             let ttf = profile.to_ttf()?;
             arc_inputs.push(ArcInput {
-                from: NodeId::new(arc.from),
-                to: NodeId::new(arc.to),
+                from: arc.from,
+                to: arc.to,
                 ttf,
             });
             polylines.push(arc.geometry.clone());
@@ -192,13 +255,11 @@ impl NetworkSnapshot {
 
         let graph = RoadGraph::build(network.coords.clone(), arc_inputs)?;
         let geometry = ArcGeometry::build(&polylines)?;
+        let geom_points = u32::try_from(geometry.total_points())
+            .map_err(|_| SnapshotError::TooManyGeometryPoints)?;
         let profiles_box = ordered_profiles.into_boxed_slice();
 
-        let mut crc_sink = CrcSink::new(Hasher::new());
-        write_payload(&mut crc_sink, &graph, &profiles_box, &geometry)?;
-        let crc32 = crc_sink.finalize();
-
-        let metadata = SnapshotMetadata {
+        let mut metadata = SnapshotMetadata {
             magic: SNAPSHOT_MAGIC,
             version: SNAPSHOT_VERSION,
             seed: source.seed,
@@ -208,31 +269,38 @@ impl NetworkSnapshot {
             node_count,
             arc_count,
             dynamic_arc_count,
-            crc32,
+            crc32: 0,
         };
 
+        let mut crc_sink = CrcSink::new(Hasher::new());
+        write_header_prefix(&mut crc_sink, &metadata, geom_points)?;
+        write_payload(&mut crc_sink, &graph, &profiles_box, &geometry)?;
+        metadata.crc32 = crc_sink.finalize();
+
         Ok(Self {
-            metadata,
-            graph,
-            geometry,
+            snapshot: NetworkSnapshot {
+                metadata,
+                graph,
+                geometry,
+            },
             profiles: profiles_box,
         })
     }
 
     pub fn metadata(&self) -> &SnapshotMetadata {
-        &self.metadata
+        self.snapshot.metadata()
     }
 
     pub fn graph(&self) -> &RoadGraph {
-        &self.graph
+        self.snapshot.graph()
     }
 
     pub fn geometry(&self) -> &ArcGeometry {
-        &self.geometry
+        self.snapshot.geometry()
     }
 
-    pub fn into_parts(self) -> (SnapshotMetadata, RoadGraph, ArcGeometry) {
-        (self.metadata, self.graph, self.geometry)
+    pub fn into_snapshot(self) -> NetworkSnapshot {
+        self.snapshot
     }
 
     /// Сохраняет снимок дорожной сети на диск в бинарном формате `NetworkSnapshot`.
@@ -244,40 +312,17 @@ impl NetworkSnapshot {
         }
         let file = File::create(path)?;
         let mut writer = BufWriter::with_capacity(256 * 1024, file);
-        let geom_points = u32::try_from(self.geometry.total_points())
+        let geom_points = u32::try_from(self.snapshot.geometry.total_points())
             .map_err(|_| SnapshotError::TooManyGeometryPoints)?;
-        write_header(&mut writer, &self.metadata, geom_points)?;
-        write_payload(&mut writer, &self.graph, &self.profiles, &self.geometry)?;
+        write_header(&mut writer, &self.snapshot.metadata, geom_points)?;
+        write_payload(
+            &mut writer,
+            &self.snapshot.graph,
+            &self.profiles,
+            &self.snapshot.geometry,
+        )?;
         writer.flush()?;
         Ok(())
-    }
-
-    /// Загружает полный снимок (граф и слой геометрии дуг) с проверкой CRC32.
-    pub fn load(path: &Path) -> Result<Self, SnapshotError> {
-        let file = File::open(path)?;
-        let file_len = file.metadata()?.len();
-        let reader = BufReader::with_capacity(256 * 1024, file);
-        let (metadata, graph, geometry, profiles) =
-            load_internal(reader, file_len, LoadMode::Full)?;
-        let geometry = geometry.expect("полная загрузка всегда возвращает слой геометрии");
-        let profiles = profiles.expect("полная загрузка всегда возвращает профили");
-        Ok(Self {
-            metadata,
-            graph,
-            geometry,
-            profiles,
-        })
-    }
-
-    /// Загружает только метаданные и `RoadGraph` без выделения памяти под геометрию дуг.
-    ///
-    /// Контрольная сумма CRC32 проверяется для всего файла целиком.
-    pub fn load_graph_only(path: &Path) -> Result<(SnapshotMetadata, RoadGraph), SnapshotError> {
-        let file = File::open(path)?;
-        let file_len = file.metadata()?.len();
-        let reader = BufReader::with_capacity(256 * 1024, file);
-        let (metadata, graph, _, _) = load_internal(reader, file_len, LoadMode::GraphOnly)?;
-        Ok((metadata, graph))
     }
 }
 

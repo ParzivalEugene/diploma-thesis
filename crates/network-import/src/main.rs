@@ -51,13 +51,13 @@ enum Command {
         output: PathBuf,
         #[arg(long, default_value_t = 42)]
         seed: u64,
-        #[arg(long, default_value_t = MOSCOW_BBOX.min_lat)]
+        #[arg(long, default_value_t = MOSCOW_BBOX.min_lat())]
         min_lat: f64,
-        #[arg(long, default_value_t = MOSCOW_BBOX.max_lat)]
+        #[arg(long, default_value_t = MOSCOW_BBOX.max_lat())]
         max_lat: f64,
-        #[arg(long, default_value_t = MOSCOW_BBOX.min_lon)]
+        #[arg(long, default_value_t = MOSCOW_BBOX.min_lon())]
         min_lon: f64,
-        #[arg(long, default_value_t = MOSCOW_BBOX.max_lon)]
+        #[arg(long, default_value_t = MOSCOW_BBOX.max_lon())]
         max_lon: f64,
     },
     /// Проверяет сохранённый `NetworkSnapshot` и измеряет время загрузки и пиковые множители.
@@ -87,12 +87,8 @@ fn main() -> Result<()> {
             min_lon,
             max_lon,
         } => {
-            let bbox = Bbox {
-                min_lat,
-                max_lat,
-                min_lon,
-                max_lon,
-            };
+            let bbox =
+                Bbox::new(min_lat, max_lat, min_lon, max_lon).context("проверка границ Bbox")?;
             run_build(&osm, &calibration, &output, seed, bbox)
         }
         Command::Inspect { snapshot } => run_inspect(&snapshot),
@@ -241,7 +237,7 @@ fn run_build(
         meta.crc32,
         hex_encode(&snap_hash)
     );
-    print_peak_ratios(&snapshot);
+    print_peak_ratios(snapshot.graph());
     Ok(())
 }
 
@@ -281,12 +277,11 @@ fn run_inspect(snapshot_path: &Path) -> Result<()> {
         full.geometry().total_points()
     );
     println!("  загрузка: load_graph_only={graph_ms:.1} мс, load(полный)={full_ms:.1} мс");
-    print_peak_ratios(&full);
+    print_peak_ratios(full.graph());
     Ok(())
 }
 
-fn print_peak_ratios(snapshot: &NetworkSnapshot) {
-    let graph = snapshot.graph();
+fn print_peak_ratios(graph: &road_graph::RoadGraph) {
     let slices = [
         ("03:00", Timestamp::from_int_ms(3 * 3_600_000)),
         ("08:30", Timestamp::from_int_ms(8 * 3_600_000 + 1_800_000)),

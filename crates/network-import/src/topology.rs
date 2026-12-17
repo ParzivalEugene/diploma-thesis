@@ -1,12 +1,12 @@
-use road_graph::Coords;
+use road_graph::{Coords, NodeId};
 
 use crate::osm::{RawArc, RawRoadNetwork, RoadClass};
 
 /// Дуга графа после выделения наибольшей SCC и сжатия 2-валентных узлов кривизны.
 #[derive(Debug, Clone)]
 pub struct CompressedArc {
-    pub from: u32,
-    pub to: u32,
+    pub from: NodeId,
+    pub to: NodeId,
     pub road_class: RoadClass,
     pub length_m: f64,
     pub free_travel_ms: f64,
@@ -59,11 +59,12 @@ pub fn extract_largest_scc(raw: &RawRoadNetwork) -> RawRoadNetwork {
         }
     }
 
-    let mut remap: Vec<Option<u32>> = vec![None; n];
+    let mut remap: Vec<Option<NodeId>> = vec![None; n];
     let mut coords: Vec<Coords> = Vec::with_capacity(comp_sizes[best_comp]);
     for (node, &cid) in comp_of.iter().enumerate() {
         if cid as usize == best_comp {
-            let new_id = u32::try_from(coords.len()).expect("число вершин SCC умещается в u32");
+            let new_id =
+                NodeId::new(u32::try_from(coords.len()).expect("число вершин SCC умещается в u32"));
             remap[node] = Some(new_id);
             coords.push(raw.coords[node]);
         }
@@ -71,7 +72,7 @@ pub fn extract_largest_scc(raw: &RawRoadNetwork) -> RawRoadNetwork {
 
     let mut arcs: Vec<RawArc> = Vec::new();
     for &arc in &raw.arcs {
-        if let (Some(from), Some(to)) = (remap[arc.from as usize], remap[arc.to as usize]) {
+        if let (Some(from), Some(to)) = (remap[arc.from.as_usize()], remap[arc.to.as_usize()]) {
             arcs.push(RawArc {
                 from,
                 to,
@@ -101,8 +102,8 @@ pub fn compress_two_valent(network: &RawRoadNetwork) -> CompressedNetwork {
     let mut out_arcs: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut in_arcs: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (arc_idx, arc) in network.arcs.iter().enumerate() {
-        out_arcs[arc.from as usize].push(arc_idx);
-        in_arcs[arc.to as usize].push(arc_idx);
+        out_arcs[arc.from.as_usize()].push(arc_idx);
+        in_arcs[arc.to.as_usize()].push(arc_idx);
     }
 
     let mut is_pass_through = vec![false; n];
@@ -113,11 +114,13 @@ pub fn compress_two_valent(network: &RawRoadNetwork) -> CompressedNetwork {
     promote_self_loop_anchors(&mut is_pass_through, &out_arcs, &network.arcs);
     promote_anchorless_cycles(&mut is_pass_through, &out_arcs, &network.arcs);
 
-    let mut anchor_remap: Vec<Option<u32>> = vec![None; n];
+    let mut anchor_remap: Vec<Option<NodeId>> = vec![None; n];
     let mut coords: Vec<Coords> = Vec::new();
     for v in 0..n {
         if !is_pass_through[v] && (!out_arcs[v].is_empty() || !in_arcs[v].is_empty()) {
-            let id = u32::try_from(coords.len()).expect("число перекрёстков умещается в u32");
+            let id = NodeId::new(
+                u32::try_from(coords.len()).expect("число перекрёстков умещается в u32"),
+            );
             anchor_remap[v] = Some(id);
             coords.push(network.coords[v]);
         }
@@ -134,7 +137,7 @@ pub fn compress_two_valent(network: &RawRoadNetwork) -> CompressedNetwork {
             let mut length_m = first.length_m;
             let mut free_travel_ms = first.free_travel_ms;
             let mut prev = start;
-            let mut curr = first.to as usize;
+            let mut curr = first.to.as_usize();
             geometry.push(network.coords[curr]);
 
             while is_pass_through[curr] {
@@ -143,7 +146,7 @@ pub fn compress_two_valent(network: &RawRoadNetwork) -> CompressedNetwork {
                 length_m += next_arc.length_m;
                 free_travel_ms += next_arc.free_travel_ms;
                 prev = curr;
-                curr = next_arc.to as usize;
+                curr = next_arc.to.as_usize();
                 geometry.push(network.coords[curr]);
             }
 
@@ -165,7 +168,7 @@ pub fn compress_two_valent(network: &RawRoadNetwork) -> CompressedNetwork {
 fn build_forward_csr(node_count: usize, arcs: &[RawArc]) -> (Vec<u32>, Vec<u32>) {
     let mut degrees = vec![0_u32; node_count];
     for arc in arcs {
-        degrees[arc.from as usize] += 1;
+        degrees[arc.from.as_usize()] += 1;
     }
     let mut first_out = Vec::with_capacity(node_count + 1);
     let mut acc = 0_u32;
@@ -177,10 +180,10 @@ fn build_forward_csr(node_count: usize, arcs: &[RawArc]) -> (Vec<u32>, Vec<u32>)
     let mut cursor = first_out[..node_count].to_vec();
     let mut head = vec![0_u32; arcs.len()];
     for arc in arcs {
-        let u = arc.from as usize;
+        let u = arc.from.as_usize();
         let pos = cursor[u] as usize;
         cursor[u] += 1;
-        head[pos] = arc.to;
+        head[pos] = arc.to.as_u32();
     }
     (first_out, head)
 }
@@ -257,7 +260,7 @@ fn detect_pass_through(
     out_list: &[usize],
     arcs: &[RawArc],
 ) -> bool {
-    let v = u32::try_from(node).expect("индекс вершины умещается в u32");
+    let v = NodeId::new(u32::try_from(node).expect("индекс вершины умещается в u32"));
     if in_list.len() == 1 && out_list.len() == 1 {
         let incoming = arcs[in_list[0]];
         let outgoing = arcs[out_list[0]];
@@ -282,12 +285,11 @@ fn detect_pass_through(
         if !same_pair {
             return false;
         }
-        let forward_match = if in0.from == out0.to {
+        return if in0.from == out0.to {
             in0.road_class == out1.road_class && in1.road_class == out0.road_class
         } else {
             in0.road_class == out0.road_class && in1.road_class == out1.road_class
         };
-        return forward_match;
     }
     false
 }
@@ -296,8 +298,8 @@ fn next_chain_arc(prev: usize, out_list: &[usize], arcs: &[RawArc]) -> usize {
     if out_list.len() == 1 {
         return out_list[0];
     }
-    let prev_u32 = u32::try_from(prev).expect("индекс вершины умещается в u32");
-    if arcs[out_list[0]].to == prev_u32 {
+    let prev_id = NodeId::new(u32::try_from(prev).expect("индекс вершины умещается в u32"));
+    if arcs[out_list[0]].to == prev_id {
         out_list[1]
     } else {
         out_list[0]
@@ -315,13 +317,13 @@ fn promote_self_loop_anchors(
         }
         for &first_arc_idx in &out_arcs[start] {
             let mut prev = start;
-            let mut curr = arcs[first_arc_idx].to as usize;
+            let mut curr = arcs[first_arc_idx].to.as_usize();
             let mut visited: Vec<usize> = Vec::new();
             while is_pass_through[curr] {
                 visited.push(curr);
                 let next_arc_idx = next_chain_arc(prev, &out_arcs[curr], arcs);
                 prev = curr;
-                curr = arcs[next_arc_idx].to as usize;
+                curr = arcs[next_arc_idx].to.as_usize();
             }
             if curr == start && !visited.is_empty() {
                 let midpoint = visited[visited.len() / 2];
@@ -344,12 +346,12 @@ fn promote_anchorless_cycles(
         visited_from_anchor[start] = true;
         for &first_arc_idx in &out_arcs[start] {
             let mut prev = start;
-            let mut curr = arcs[first_arc_idx].to as usize;
+            let mut curr = arcs[first_arc_idx].to.as_usize();
             while is_pass_through[curr] {
                 visited_from_anchor[curr] = true;
                 let next_arc_idx = next_chain_arc(prev, &out_arcs[curr], arcs);
                 prev = curr;
-                curr = arcs[next_arc_idx].to as usize;
+                curr = arcs[next_arc_idx].to.as_usize();
             }
         }
     }
@@ -360,12 +362,12 @@ fn promote_anchorless_cycles(
         }
         let mut cycle: Vec<usize> = vec![node];
         let mut prev = node;
-        let mut curr = arcs[out_arcs[node][0]].to as usize;
+        let mut curr = arcs[out_arcs[node][0]].to.as_usize();
         while curr != node && is_pass_through[curr] && !visited_from_anchor[curr] {
             cycle.push(curr);
             let next_arc_idx = next_chain_arc(prev, &out_arcs[curr], arcs);
             prev = curr;
-            curr = arcs[next_arc_idx].to as usize;
+            curr = arcs[next_arc_idx].to.as_usize();
         }
         for &member in &cycle {
             visited_from_anchor[member] = true;

@@ -16,9 +16,6 @@ pub const SLOTS_PER_DAY: usize = 48;
 /// Число категорий дорог в датасете `city-traffic-L` (0..=7).
 pub const YANDEX_CATEGORY_COUNT: usize = 8;
 
-/// URL таблицы статических признаков `city-traffic-L` на Kaggle.
-pub const DEFAULT_STATIC_URL: &str = "https://www.kaggle.com/api/v1/datasets/download/mightyneghbor/city-traffic-benchmarks/city-traffic-L-raw-static-features.parquet";
-
 /// URL таблицы 5-минутных скоростей `city-traffic-L` на Kaggle.
 pub const DEFAULT_SPEED_URL: &str = "https://www.kaggle.com/api/v1/datasets/download/mightyneghbor/city-traffic-benchmarks/city-traffic-L-raw-speed.parquet";
 

@@ -15,6 +15,77 @@ const MIN_VALID_SPEED_KMH: f64 = 1.0;
 const MAX_SEGMENT_SLOWDOWN: f64 = 5.0;
 const HTTP_WORKERS: usize = 16;
 
+/// Агрегированная суточная сводка замедления по одному сегменту датасета Яндекса.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SegmentSlowdown {
+    pub weekday_observations: u64,
+    pub v_p90_kmh: f64,
+    pub slowdown_48: [f64; SLOTS_PER_DAY],
+}
+
+/// Определяет 30-минутный суточный слот (`0..48`) для буднего дня (Пн–Пт)
+/// с учётом сдвига часового пояса `tz_offset_hours`. Для выходных (Сб–Вс) возвращает `None`.
+pub fn weekday_slot_for_timestamp(ts_ms: i64, tz_offset_hours: i32) -> Option<usize> {
+    let tz_offset_ms = i64::from(tz_offset_hours) * 3_600_000;
+    let local_secs = (ts_ms + tz_offset_ms).div_euclid(1000);
+    let days_since_epoch = local_secs.div_euclid(86_400);
+    let weekday = (days_since_epoch + 3).rem_euclid(7);
+    if weekday >= 5 {
+        return None;
+    }
+    let sec_of_day = local_secs.rem_euclid(86_400);
+    usize::try_from(sec_of_day / 1800).ok()
+}
+
+/// Агрегирует 5-минутный ряд скоростей одного сегмента в 48-точечную кривую
+/// относительного замедления `r(t) = v_p90 / median(v(t)) >= 1.0`.
+pub fn summarize_segment_speeds(
+    row_slots: &[Option<usize>],
+    speeds: &[Option<f64>],
+    min_observations: usize,
+) -> Option<SegmentSlowdown> {
+    let mut all_valid: Vec<f64> = Vec::new();
+    let mut per_slot: Vec<Vec<f64>> = vec![Vec::new(); SLOTS_PER_DAY];
+
+    for (slot_opt, speed_opt) in row_slots.iter().zip(speeds.iter()) {
+        let (Some(slot), Some(speed)) = (*slot_opt, *speed_opt) else {
+            continue;
+        };
+        if slot >= SLOTS_PER_DAY || !speed.is_finite() || speed < MIN_VALID_SPEED_KMH {
+            continue;
+        }
+        all_valid.push(speed);
+        per_slot[slot].push(speed);
+    }
+
+    if all_valid.len() < min_observations {
+        return None;
+    }
+    all_valid.sort_by(f64::total_cmp);
+    let v_p90 = quantile_sorted(&all_valid, 0.90);
+    if v_p90 < MIN_VALID_SPEED_KMH {
+        return None;
+    }
+
+    let mut slowdown_48 = [1.0_f64; SLOTS_PER_DAY];
+    for (slot, bucket) in per_slot.iter_mut().enumerate() {
+        if bucket.is_empty() {
+            slowdown_48[slot] = 1.0;
+            continue;
+        }
+        bucket.sort_by(f64::total_cmp);
+        let med = quantile_sorted(bucket, 0.50);
+        let ratio = (v_p90 / med).clamp(1.0, MAX_SEGMENT_SLOWDOWN);
+        slowdown_48[slot] = ratio;
+    }
+
+    Some(SegmentSlowdown {
+        weekday_observations: all_valid.len() as u64,
+        v_p90_kmh: v_p90,
+        slowdown_48,
+    })
+}
+
 /// Строит эмпирическую калибровку по локальному файлу статических признаков
 /// и удалённой таблице скоростей `city-traffic-L-raw-speed.parquet` через HTTP Range-запросы.
 pub fn calibrate_from_yandex(
@@ -52,10 +123,11 @@ pub fn calibrate_from_yandex(
     let mut decoded = plan.decode(&fetched, &DecodeOptions::default())?;
 
     let timestamps = decoded.take_required(ts_leaf)?.into_flat_i64()?;
-    let tz_offset_ms = i64::from(DEFAULT_TIMEZONE_OFFSET_HOURS) * 3_600_000;
     let row_slots: Vec<Option<usize>> = timestamps
         .iter()
-        .map(|ts_opt| ts_opt.and_then(|ts| weekday_slot_msk(ts, tz_offset_ms)))
+        .map(|ts_opt| {
+            ts_opt.and_then(|ts| weekday_slot_for_timestamp(ts, DEFAULT_TIMEZONE_OFFSET_HOURS))
+        })
         .collect();
     let total_weekday_rows = row_slots.iter().filter(|slot| slot.is_some()).count();
 
@@ -79,7 +151,7 @@ pub fn calibrate_from_yandex(
         let leaf = leaves[offset + 1];
         let speeds = decoded.take_required(leaf)?.into_flat_f64()?;
         let cat = node_category[&node_id];
-        if let Some(summary) = summarize_segment(&row_slots, &speeds) {
+        if let Some(summary) = summarize_segment_speeds(&row_slots, &speeds, MIN_SEGMENT_OBS) {
             total_weekday_observations += summary.weekday_observations;
             acc_by_cat[usize::from(cat)].push(&summary);
         }
@@ -166,69 +238,6 @@ fn sample_stratified(
     selected
 }
 
-fn weekday_slot_msk(ts_ms: i64, tz_offset_ms: i64) -> Option<usize> {
-    let local_secs = (ts_ms + tz_offset_ms).div_euclid(1000);
-    let days_since_epoch = local_secs.div_euclid(86_400);
-    let weekday = (days_since_epoch + 3).rem_euclid(7);
-    if weekday >= 5 {
-        return None;
-    }
-    let sec_of_day = local_secs.rem_euclid(86_400);
-    usize::try_from(sec_of_day / 1800).ok()
-}
-
-struct SegmentSummary {
-    weekday_observations: u64,
-    v_p90_kmh: f64,
-    slowdown_48: [f64; SLOTS_PER_DAY],
-}
-
-fn summarize_segment(
-    row_slots: &[Option<usize>],
-    speeds: &[Option<f64>],
-) -> Option<SegmentSummary> {
-    let mut all_valid: Vec<f64> = Vec::new();
-    let mut per_slot: Vec<Vec<f64>> = vec![Vec::new(); SLOTS_PER_DAY];
-
-    for (slot_opt, speed_opt) in row_slots.iter().zip(speeds.iter()) {
-        let (Some(slot), Some(speed)) = (*slot_opt, *speed_opt) else {
-            continue;
-        };
-        if !speed.is_finite() || speed < MIN_VALID_SPEED_KMH {
-            continue;
-        }
-        all_valid.push(speed);
-        per_slot[slot].push(speed);
-    }
-
-    if all_valid.len() < MIN_SEGMENT_OBS {
-        return None;
-    }
-    all_valid.sort_by(f64::total_cmp);
-    let v_p90 = quantile_sorted(&all_valid, 0.90);
-    if v_p90 < MIN_VALID_SPEED_KMH {
-        return None;
-    }
-
-    let mut slowdown_48 = [1.0_f64; SLOTS_PER_DAY];
-    for (slot, bucket) in per_slot.iter_mut().enumerate() {
-        if bucket.is_empty() {
-            slowdown_48[slot] = 1.0;
-            continue;
-        }
-        bucket.sort_by(f64::total_cmp);
-        let med = quantile_sorted(bucket, 0.50);
-        let ratio = (v_p90 / med).clamp(1.0, MAX_SEGMENT_SLOWDOWN);
-        slowdown_48[slot] = ratio;
-    }
-
-    Some(SegmentSummary {
-        weekday_observations: all_valid.len() as u64,
-        v_p90_kmh: v_p90,
-        slowdown_48,
-    })
-}
-
 struct CategoryAccumulator {
     category: u8,
     sampled_segments: usize,
@@ -250,7 +259,7 @@ impl CategoryAccumulator {
         }
     }
 
-    fn push(&mut self, summary: &SegmentSummary) {
+    fn push(&mut self, summary: &SegmentSlowdown) {
         self.valid_segments += 1;
         self.weekday_observations += summary.weekday_observations;
         self.v_p90_values.push(summary.v_p90_kmh);
@@ -281,13 +290,12 @@ impl CategoryAccumulator {
                 let q25 = quantile_sorted(ratios, 0.25);
                 let q75 = quantile_sorted(ratios, 0.75);
                 let robust_sigma = (q75 - q25) / 1.349;
-                let excess = (med - 1.0).max(0.05);
-                peak_cvs.push((robust_sigma / excess).clamp(0.05, 0.60));
+                peak_cvs.push((robust_sigma / med).clamp(0.01, 1.0));
             }
         }
         peak_cvs.sort_by(f64::total_cmp);
         let inter_segment_cv = if peak_cvs.is_empty() {
-            0.15
+            0.0
         } else {
             quantile_sorted(&peak_cvs, 0.50)
         };

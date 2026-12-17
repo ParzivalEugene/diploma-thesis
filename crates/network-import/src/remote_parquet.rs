@@ -27,8 +27,7 @@ pub enum RemoteParquetError {
 }
 
 /// Клиент для чтения отдельных диапазонов байтов удалённого Parquet-файла без полной загрузки.
-pub struct RemoteParquet {
-    agent: Agent,
+pub(crate) struct RemoteParquet {
     resolved_url: String,
     file_len: u64,
     parquet: ParquetFile,
@@ -37,7 +36,7 @@ pub struct RemoteParquet {
 impl RemoteParquet {
     /// Разрешает перенаправления, узнаёт размер файла через `Range: bytes=0-0`
     /// и читает только метаданные footer Parquet.
-    pub fn open(url: &str) -> Result<Self, RemoteParquetError> {
+    pub(crate) fn open(url: &str) -> Result<Self, RemoteParquetError> {
         let agent = build_http_agent();
         let (resolved_url, file_len) = probe_url_and_length(&agent, url)?;
         let tail_range = ParquetFile::tail_range(file_len, INITIAL_TAIL_HINT);
@@ -47,31 +46,22 @@ impl RemoteParquet {
             Open::NeedFooter(request) => finish_footer(&agent, &resolved_url, request)?,
         };
         Ok(Self {
-            agent,
             resolved_url,
             file_len,
             parquet,
         })
     }
 
-    pub fn file(&self) -> &ParquetFile {
+    pub(crate) fn file(&self) -> &ParquetFile {
         &self.parquet
     }
 
-    pub fn file_len(&self) -> u64 {
+    pub(crate) fn file_len(&self) -> u64 {
         self.file_len
     }
 
-    pub fn resolved_url(&self) -> &str {
-        &self.resolved_url
-    }
-
-    pub fn fetch_range(&self, range: ByteRange) -> Result<Vec<u8>, RemoteParquetError> {
-        fetch_range_with_agent(&self.agent, &self.resolved_url, range)
-    }
-
     /// Загружает набор диапазонов байтов параллельно через несколько HTTP-потоков.
-    pub fn fetch_ranges_parallel(
+    pub(crate) fn fetch_ranges_parallel(
         &self,
         ranges: &[ByteRange],
         worker_count: usize,

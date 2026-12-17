@@ -5,7 +5,7 @@ use network_import::{
     Bbox, MOSCOW_BBOX, Oneway, OsmWay, RoadClass, WayAttributes, build_raw_network,
     parse_maxspeed_kmh, parse_way_tags, read_osm_pbf,
 };
-use road_graph::Coords;
+use road_graph::{Coords, NodeId};
 
 #[test]
 fn non_car_highways_are_rejected() {
@@ -130,8 +130,8 @@ fn oneway_reverse_emits_only_backward_arc_in_raw_network() {
     let raw = build_raw_network(&ways, &coords, MOSCOW_BBOX).unwrap();
     assert_eq!(raw.coords.len(), 2);
     assert_eq!(raw.arcs.len(), 1);
-    assert_eq!(raw.arcs[0].from, 1);
-    assert_eq!(raw.arcs[0].to, 0);
+    assert_eq!(raw.arcs[0].from, NodeId::new(1));
+    assert_eq!(raw.arcs[0].to, NodeId::new(0));
 }
 
 #[test]
@@ -156,14 +156,10 @@ fn nodes_outside_bbox_are_clipped_from_raw_network() {
 }
 
 #[test]
-fn inverted_bbox_is_rejected_as_invalid() {
-    let invalid = Bbox {
-        min_lat: 56.0,
-        max_lat: 55.0,
-        min_lon: 37.0,
-        max_lon: 38.0,
-    };
-    assert!(!invalid.is_valid());
+fn inverted_bbox_is_rejected_by_constructor() {
+    assert!(Bbox::new(56.0, 55.0, 37.0, 38.0).is_err());
+    assert!(Bbox::new(f64::NAN, 56.0, 37.0, 38.0).is_err());
+    assert!(Bbox::new(-91.0, 56.0, 37.0, 38.0).is_err());
 }
 
 #[test]
@@ -173,8 +169,8 @@ fn pbf_reader_extracts_in_bbox_car_arcs_from_fixture() {
     assert_eq!(raw.coords.len(), 3);
     assert_eq!(raw.arcs.len(), 2);
     assert_eq!(raw.arcs[0].road_class, RoadClass::Primary);
-    assert_eq!(raw.arcs[0].from, 0);
-    assert_eq!(raw.arcs[0].to, 1);
-    assert_eq!(raw.arcs[1].from, 1);
-    assert_eq!(raw.arcs[1].to, 2);
+    assert_eq!(raw.arcs[0].from, NodeId::new(0));
+    assert_eq!(raw.arcs[0].to, NodeId::new(1));
+    assert_eq!(raw.arcs[1].from, NodeId::new(1));
+    assert_eq!(raw.arcs[1].to, NodeId::new(2));
 }

@@ -1,4 +1,4 @@
-use std::io::{Read, Write};
+use std::io::{Cursor, Read, Write};
 
 use crc32fast::Hasher;
 use road_graph::{ArcInput, Coords, NodeId, RoadGraph};
@@ -9,6 +9,7 @@ use crate::snapshot::{
     ArcGeometry, SNAPSHOT_MAGIC, SNAPSHOT_VERSION, SnapshotError, SnapshotMetadata,
 };
 
+const HEADER_PREFIX_BYTES: usize = 132;
 const HEADER_BYTES: u64 = 136;
 const TAG_CONSTANT: u8 = 0;
 const TAG_PIECEWISE: u8 = 1;
@@ -19,12 +20,7 @@ pub(crate) enum LoadMode {
     GraphOnly,
 }
 
-pub(crate) type LoadedParts = (
-    SnapshotMetadata,
-    RoadGraph,
-    Option<ArcGeometry>,
-    Option<Box<[DiscreteTtf]>>,
-);
+pub(crate) type LoadedParts = (SnapshotMetadata, RoadGraph, Option<ArcGeometry>);
 
 pub(crate) fn load_internal<R: Read>(
     mut raw_reader: R,
@@ -37,11 +33,11 @@ pub(crate) fn load_internal<R: Read>(
         ));
     }
 
-    let (metadata, geom_point_count) = read_header(&mut raw_reader)?;
+    let (metadata, geom_point_count, header_hasher) = read_header(&mut raw_reader)?;
     let payload_len = file_len - HEADER_BYTES;
     validate_header_bounds(&metadata, geom_point_count, payload_len)?;
 
-    let mut reader = CrcReader::new(raw_reader);
+    let mut reader = CrcReader::new(raw_reader, header_hasher);
     let node_count = metadata.node_count as usize;
     let arc_count = metadata.arc_count as usize;
 
@@ -58,10 +54,6 @@ pub(crate) fn load_internal<R: Read>(
     }
 
     let mut arc_inputs = Vec::with_capacity(arc_count);
-    let mut stored_profiles = match mode {
-        LoadMode::Full => Some(Vec::with_capacity(arc_count)),
-        LoadMode::GraphOnly => None,
-    };
     let mut dynamic_seen = 0_u32;
 
     for from_idx in 0..node_count {
@@ -79,9 +71,6 @@ pub(crate) fn load_internal<R: Read>(
                 to: NodeId::new(head),
                 ttf,
             });
-            if let Some(ref mut vec) = stored_profiles {
-                vec.push(profile);
-            }
         }
     }
 
@@ -118,11 +107,10 @@ pub(crate) fn load_internal<R: Read>(
     }
 
     let graph = RoadGraph::build(coords, arc_inputs)?;
-    let profiles = stored_profiles.map(Vec::into_boxed_slice);
-    Ok((metadata, graph, geometry, profiles))
+    Ok((metadata, graph, geometry))
 }
 
-pub(crate) fn write_header<W: Write>(
+pub(crate) fn write_header_prefix<W: Write>(
     writer: &mut W,
     meta: &SnapshotMetadata,
     geom_point_count: u32,
@@ -132,14 +120,23 @@ pub(crate) fn write_header<W: Write>(
     writer.write_all(&meta.seed.to_le_bytes())?;
     writer.write_all(&meta.osm_sha256)?;
     writer.write_all(&meta.calibration_sha256)?;
-    writer.write_all(&meta.bbox.min_lat.to_le_bytes())?;
-    writer.write_all(&meta.bbox.max_lat.to_le_bytes())?;
-    writer.write_all(&meta.bbox.min_lon.to_le_bytes())?;
-    writer.write_all(&meta.bbox.max_lon.to_le_bytes())?;
+    writer.write_all(&meta.bbox.min_lat().to_le_bytes())?;
+    writer.write_all(&meta.bbox.max_lat().to_le_bytes())?;
+    writer.write_all(&meta.bbox.min_lon().to_le_bytes())?;
+    writer.write_all(&meta.bbox.max_lon().to_le_bytes())?;
     writer.write_all(&meta.node_count.to_le_bytes())?;
     writer.write_all(&meta.arc_count.to_le_bytes())?;
     writer.write_all(&meta.dynamic_arc_count.to_le_bytes())?;
     writer.write_all(&geom_point_count.to_le_bytes())?;
+    Ok(())
+}
+
+pub(crate) fn write_header<W: Write>(
+    writer: &mut W,
+    meta: &SnapshotMetadata,
+    geom_point_count: u32,
+) -> Result<(), SnapshotError> {
+    write_header_prefix(writer, meta, geom_point_count)?;
     writer.write_all(&meta.crc32.to_le_bytes())?;
     Ok(())
 }
@@ -207,34 +204,36 @@ pub(crate) fn write_payload<W: Write>(
     Ok(())
 }
 
-fn read_header<R: Read>(reader: &mut R) -> Result<(SnapshotMetadata, u32), SnapshotError> {
-    let magic = read_array::<_, 8>(reader)?;
+fn read_header<R: Read>(reader: &mut R) -> Result<(SnapshotMetadata, u32, Hasher), SnapshotError> {
+    let prefix = read_array::<_, HEADER_PREFIX_BYTES>(reader)?;
+    let crc32 = read_u32(reader)?;
+
+    let mut hasher = Hasher::new();
+    hasher.update(&prefix);
+
+    let mut cursor = Cursor::new(prefix);
+    let magic = read_array::<_, 8>(&mut cursor)?;
     if magic != SNAPSHOT_MAGIC {
         return Err(SnapshotError::InvalidMagic);
     }
-    let version = read_u32(reader)?;
+    let version = read_u32(&mut cursor)?;
     if version != SNAPSHOT_VERSION {
         return Err(SnapshotError::UnsupportedVersion(version));
     }
-    let seed = read_u64(reader)?;
-    let osm_sha256 = read_array::<_, 32>(reader)?;
-    let calibration_sha256 = read_array::<_, 32>(reader)?;
-    let bbox = Bbox {
-        min_lat: read_f64(reader)?,
-        max_lat: read_f64(reader)?,
-        min_lon: read_f64(reader)?,
-        max_lon: read_f64(reader)?,
-    };
-    if !bbox.is_valid() {
-        return Err(SnapshotError::CorruptPayload(
-            "некорректный bbox в заголовке снимка".to_owned(),
-        ));
-    }
-    let node_count = read_u32(reader)?;
-    let arc_count = read_u32(reader)?;
-    let dynamic_arc_count = read_u32(reader)?;
-    let geom_point_count = read_u32(reader)?;
-    let crc32 = read_u32(reader)?;
+    let seed = read_u64(&mut cursor)?;
+    let osm_sha256 = read_array::<_, 32>(&mut cursor)?;
+    let calibration_sha256 = read_array::<_, 32>(&mut cursor)?;
+    let bbox = Bbox::new(
+        read_f64(&mut cursor)?,
+        read_f64(&mut cursor)?,
+        read_f64(&mut cursor)?,
+        read_f64(&mut cursor)?,
+    )?;
+    let node_count = read_u32(&mut cursor)?;
+    let arc_count = read_u32(&mut cursor)?;
+    let dynamic_arc_count = read_u32(&mut cursor)?;
+    let geom_point_count = read_u32(&mut cursor)?;
+
     let meta = SnapshotMetadata {
         magic,
         version,
@@ -247,7 +246,7 @@ fn read_header<R: Read>(reader: &mut R) -> Result<(SnapshotMetadata, u32), Snaps
         dynamic_arc_count,
         crc32,
     };
-    Ok((meta, geom_point_count))
+    Ok((meta, geom_point_count, hasher))
 }
 
 fn validate_header_bounds(
@@ -291,8 +290,15 @@ fn read_geometry<R: Read>(
 ) -> Result<ArcGeometry, SnapshotError> {
     let offsets = read_vec(reader, arc_count + 1, read_u32)?;
     validate_offsets(&offsets, point_count, "geometry.offsets")?;
+    for pair in offsets.windows(2) {
+        if pair[1] - pair[0] < 2 {
+            return Err(SnapshotError::CorruptPayload(
+                "полилиния дуги в снимке содержит менее 2 точек".to_owned(),
+            ));
+        }
+    }
     let points = read_vec(reader, point_count as usize, read_coords)?;
-    Ok(ArcGeometry::from_raw(
+    Ok(ArcGeometry::from_validated_raw(
         offsets.into_boxed_slice(),
         points.into_boxed_slice(),
     ))
@@ -372,11 +378,8 @@ struct CrcReader<R> {
 }
 
 impl<R> CrcReader<R> {
-    fn new(inner: R) -> Self {
-        Self {
-            inner,
-            hasher: Hasher::new(),
-        }
+    fn new(inner: R, hasher: Hasher) -> Self {
+        Self { inner, hasher }
     }
 
     fn finalize(self) -> u32 {

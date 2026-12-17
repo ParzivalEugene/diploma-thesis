@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use osmpbf::{Element, ElementReader};
-use road_graph::Coords;
+use road_graph::{Coords, NodeId};
 use thiserror::Error;
 
 use crate::geo::{Bbox, haversine_meters};
@@ -131,8 +131,8 @@ pub struct OsmWay {
 /// Направленный элементарный сегмент между двумя узлами OSM до сжатия 2-валентных вершин.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RawArc {
-    pub from: u32,
-    pub to: u32,
+    pub from: NodeId,
+    pub to: NodeId,
     pub road_class: RoadClass,
     pub length_m: f64,
     pub free_travel_ms: f64,
@@ -148,8 +148,6 @@ pub struct RawRoadNetwork {
 /// Ошибка чтения или разбора выгрузки OpenStreetMap `.osm.pbf`.
 #[derive(Debug, Error)]
 pub enum OsmError {
-    #[error("некорректная область фильтрации Bbox: {0:?}")]
-    InvalidBbox(Bbox),
     #[error("ошибка чтения файла OSM PBF: {0}")]
     Pbf(#[from] osmpbf::Error),
     #[error("в файле OSM не найдено ни одной автомобильной дуги в заданной области")]
@@ -250,11 +248,7 @@ pub fn build_raw_network(
     node_coords: &HashMap<i64, Coords>,
     bbox: Bbox,
 ) -> Result<RawRoadNetwork, OsmError> {
-    if !bbox.is_valid() {
-        return Err(OsmError::InvalidBbox(bbox));
-    }
-
-    let mut osm_to_dense: HashMap<i64, u32> = HashMap::new();
+    let mut osm_to_dense: HashMap<i64, NodeId> = HashMap::new();
     let mut coords: Vec<Coords> = Vec::new();
     let mut arcs: Vec<RawArc> = Vec::new();
 
@@ -262,7 +256,7 @@ pub fn build_raw_network(
         if way.node_refs.len() < 2 {
             continue;
         }
-        let mut dense_refs: Vec<Option<u32>> = Vec::with_capacity(way.node_refs.len());
+        let mut dense_refs: Vec<Option<NodeId>> = Vec::with_capacity(way.node_refs.len());
         for &osm_id in &way.node_refs {
             if let Some(&dense_id) = osm_to_dense.get(&osm_id) {
                 dense_refs.push(Some(dense_id));
@@ -271,7 +265,8 @@ pub fn build_raw_network(
             if let Some(&coord) = node_coords.get(&osm_id)
                 && bbox.contains(coord)
             {
-                let dense_id = u32::try_from(coords.len()).map_err(|_| OsmError::TooManyNodes)?;
+                let raw_id = u32::try_from(coords.len()).map_err(|_| OsmError::TooManyNodes)?;
+                let dense_id = NodeId::new(raw_id);
                 coords.push(coord);
                 osm_to_dense.insert(osm_id, dense_id);
                 dense_refs.push(Some(dense_id));
@@ -287,10 +282,10 @@ pub fn build_raw_network(
             if u == v {
                 continue;
             }
-            let length_m = haversine_meters(coords[u as usize], coords[v as usize]);
+            let length_m = haversine_meters(coords[u.as_usize()], coords[v.as_usize()]);
             let free_travel_ms = travel_time_ms(length_m, way.attributes.free_speed_kmh);
             let road_class = way.attributes.road_class;
-            let push_arc = |arcs: &mut Vec<RawArc>, from: u32, to: u32| {
+            let push_arc = |arcs: &mut Vec<RawArc>, from: NodeId, to: NodeId| {
                 arcs.push(RawArc {
                     from,
                     to,
@@ -319,10 +314,6 @@ pub fn build_raw_network(
 
 /// Читает файл `.osm.pbf` в два прохода, отбирая автомобильные дороги внутри `bbox`.
 pub fn read_osm_pbf(path: &Path, bbox: Bbox) -> Result<RawRoadNetwork, OsmError> {
-    if !bbox.is_valid() {
-        return Err(OsmError::InvalidBbox(bbox));
-    }
-
     let mut ways: Vec<OsmWay> = Vec::new();
     let mut referenced_nodes: HashSet<i64> = HashSet::new();
 

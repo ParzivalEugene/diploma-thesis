@@ -1,8 +1,8 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use network_import::{
-    CompressedArc, CompressedNetwork, MOSCOW_BBOX, NetworkSnapshot, RoadClass, SnapshotError,
-    SnapshotSource, generate_profiles, haversine_meters, snapshot_sha256,
+    BuiltSnapshot, CompressedArc, CompressedNetwork, MOSCOW_BBOX, NetworkSnapshot, RoadClass,
+    SnapshotError, SnapshotSource, generate_profiles, haversine_meters, snapshot_sha256,
 };
 use road_graph::{ArcId, Coords, NodeId, RoadGraph, Timestamp};
 use routing::{TdDijkstra, TdRouter, verify_route};
@@ -10,7 +10,7 @@ use tempfile::tempdir;
 
 use crate::fixtures::synthetic_calibration;
 
-fn sample_snapshot() -> NetworkSnapshot {
+fn sample_snapshot() -> BuiltSnapshot {
     let p0 = Coords::new(55.88, 37.45).expect("допустимые координаты Химок");
     let mid = Coords::new(55.82, 37.53).expect("допустимые промежуточные координаты");
     let p1 = Coords::new(55.7558, 37.6173).expect("допустимые координаты центра");
@@ -20,24 +20,24 @@ fn sample_snapshot() -> NetworkSnapshot {
         coords: vec![p0, p1, p2],
         arcs: vec![
             CompressedArc {
-                from: 0,
-                to: 1,
+                from: NodeId::new(0),
+                to: NodeId::new(1),
                 road_class: RoadClass::Primary,
                 length_m: 16_000.0,
                 free_travel_ms: 960_000.0,
                 geometry: vec![p0, mid, p1],
             },
             CompressedArc {
-                from: 1,
-                to: 2,
+                from: NodeId::new(1),
+                to: NodeId::new(2),
                 road_class: RoadClass::LivingStreet,
                 length_m: 4_500.0,
                 free_travel_ms: 540_000.0,
                 geometry: vec![p1, p2],
             },
             CompressedArc {
-                from: 2,
-                to: 0,
+                from: NodeId::new(2),
+                to: NodeId::new(0),
                 road_class: RoadClass::Trunk,
                 length_m: 20_000.0,
                 free_travel_ms: 800_000.0,
@@ -113,8 +113,8 @@ fn corrupted_payload_fails_full_load_crc32() {
     sample_snapshot().save(&path).unwrap();
 
     let mut bytes = std::fs::read(&path).unwrap();
-    let last = bytes.len() - 1;
-    bytes[last] ^= 0xFF;
+    let mantissa_low = bytes.len() - 8;
+    bytes[mantissa_low] ^= 0x01;
     std::fs::write(&path, &bytes).unwrap();
 
     assert!(matches!(
@@ -130,13 +130,69 @@ fn corrupted_payload_fails_graph_only_crc32() {
     sample_snapshot().save(&path).unwrap();
 
     let mut bytes = std::fs::read(&path).unwrap();
-    let last = bytes.len() - 1;
-    bytes[last] ^= 0xFF;
+    let mantissa_low = bytes.len() - 8;
+    bytes[mantissa_low] ^= 0x01;
     std::fs::write(&path, &bytes).unwrap();
 
     assert!(matches!(
         NetworkSnapshot::load_graph_only(&path),
         Err(SnapshotError::ChecksumMismatch { .. })
+    ));
+}
+
+#[test]
+fn corrupted_header_seed_fails_full_load_crc32() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("corrupt-hdr-full.snapshot");
+    sample_snapshot().save(&path).unwrap();
+
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[12] ^= 0x01;
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert!(matches!(
+        NetworkSnapshot::load(&path),
+        Err(SnapshotError::ChecksumMismatch { .. })
+    ));
+}
+
+#[test]
+fn corrupted_header_seed_fails_graph_only_crc32() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("corrupt-hdr-graph.snapshot");
+    sample_snapshot().save(&path).unwrap();
+
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[12] ^= 0x01;
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert!(matches!(
+        NetworkSnapshot::load_graph_only(&path),
+        Err(SnapshotError::ChecksumMismatch { .. })
+    ));
+}
+
+#[test]
+fn degenerate_geometry_polyline_below_two_points_is_rejected() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("bad-geom.snapshot");
+    sample_snapshot().save(&path).unwrap();
+
+    let mut bytes = std::fs::read(&path).unwrap();
+    let total_points = u32::from_le_bytes(bytes[128..132].try_into().unwrap()) as usize;
+    let arc_count = u32::from_le_bytes(bytes[120..124].try_into().unwrap()) as usize;
+    let offsets_start = bytes.len() - total_points * 16 - (arc_count + 1) * 4;
+    bytes[offsets_start + 4..offsets_start + 8].copy_from_slice(&1_u32.to_le_bytes());
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&bytes[..132]);
+    hasher.update(&bytes[136..]);
+    let new_crc = hasher.finalize();
+    bytes[132..136].copy_from_slice(&new_crc.to_le_bytes());
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert!(matches!(
+        NetworkSnapshot::load(&path),
+        Err(SnapshotError::CorruptPayload(_))
     ));
 }
 
@@ -214,11 +270,18 @@ fn nearest_node(graph: &RoadGraph, target: Coords) -> NodeId {
     best_id
 }
 
+fn resolve_moscow_snapshot_path() -> PathBuf {
+    if let Some(custom) = std::env::var_os("MOSCOW_SNAPSHOT_PATH") {
+        return PathBuf::from(custom);
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/moscow.snapshot")
+}
+
 #[test]
 #[ignore = "требует локально собранный data/moscow.snapshot"]
 fn moscow_snapshot_routes_shift_in_rush_hours() {
-    let snapshot_path = Path::new("/Users/michkov/Projects/study/nir/data/moscow.snapshot");
-    let snapshot = NetworkSnapshot::load(snapshot_path).unwrap();
+    let snapshot_path = resolve_moscow_snapshot_path();
+    let snapshot = NetworkSnapshot::load(&snapshot_path).unwrap();
     let graph = snapshot.graph();
     let geometry = snapshot.geometry();
     let mut router = TdDijkstra::new(graph);

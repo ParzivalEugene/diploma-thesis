@@ -1,5 +1,5 @@
 use road_graph::Coords;
-use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 const EARTH_RADIUS_M: f64 = 6_371_008.8;
 
@@ -11,36 +11,78 @@ pub const MOSCOW_BBOX: Bbox = Bbox {
     max_lon: 38.00,
 };
 
-/// Широта условного центра Москвы (Кремль) для маятниковой и радиальной модуляции.
-pub const MOSCOW_CENTER_LAT: f64 = 55.7558;
+const MOSCOW_CENTER_LAT: f64 = 55.7558;
+const MOSCOW_CENTER_LON: f64 = 37.6173;
 
-/// Долгота условного центра Москвы (Кремль) для маятниковой и радиальной модуляции.
-pub const MOSCOW_CENTER_LON: f64 = 37.6173;
-
-/// Прямоугольная географическая область отбора дорог в WGS-84.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Bbox {
+/// Ошибка построения прямоугольной географической области [`Bbox`].
+#[derive(Debug, Clone, Copy, PartialEq, Error)]
+#[error("некорректная область Bbox WGS-84: lat=[{min_lat}, {max_lat}], lon=[{min_lon}, {max_lon}]")]
+pub struct BboxError {
     pub min_lat: f64,
     pub max_lat: f64,
     pub min_lon: f64,
     pub max_lon: f64,
 }
 
+/// Прямоугольная географическая область отбора дорог в WGS-84.
+///
+/// Инвариант: все границы конечны, лежат в пределах WGS-84, `min_lat < max_lat`
+/// и `min_lon < max_lon`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[must_use]
+pub struct Bbox {
+    min_lat: f64,
+    max_lat: f64,
+    min_lon: f64,
+    max_lon: f64,
+}
+
 impl Bbox {
-    pub fn is_valid(&self) -> bool {
-        self.min_lat.is_finite()
-            && self.max_lat.is_finite()
-            && self.min_lon.is_finite()
-            && self.max_lon.is_finite()
-            && (-90.0..=90.0).contains(&self.min_lat)
-            && (-90.0..=90.0).contains(&self.max_lat)
-            && (-180.0..=180.0).contains(&self.min_lon)
-            && (-180.0..=180.0).contains(&self.max_lon)
-            && self.min_lat < self.max_lat
-            && self.min_lon < self.max_lon
+    /// Создаёт проверенную область WGS-84, отклоняя перевёрнутые или невалидные границы.
+    pub fn new(min_lat: f64, max_lat: f64, min_lon: f64, max_lon: f64) -> Result<Self, BboxError> {
+        let valid = min_lat.is_finite()
+            && max_lat.is_finite()
+            && min_lon.is_finite()
+            && max_lon.is_finite()
+            && (-90.0..=90.0).contains(&min_lat)
+            && (-90.0..=90.0).contains(&max_lat)
+            && (-180.0..=180.0).contains(&min_lon)
+            && (-180.0..=180.0).contains(&max_lon)
+            && min_lat < max_lat
+            && min_lon < max_lon;
+        if !valid {
+            return Err(BboxError {
+                min_lat,
+                max_lat,
+                min_lon,
+                max_lon,
+            });
+        }
+        Ok(Self {
+            min_lat,
+            max_lat,
+            min_lon,
+            max_lon,
+        })
     }
 
-    pub fn contains(&self, coords: Coords) -> bool {
+    pub const fn min_lat(self) -> f64 {
+        self.min_lat
+    }
+
+    pub const fn max_lat(self) -> f64 {
+        self.max_lat
+    }
+
+    pub const fn min_lon(self) -> f64 {
+        self.min_lon
+    }
+
+    pub const fn max_lon(self) -> f64 {
+        self.max_lon
+    }
+
+    pub fn contains(self, coords: Coords) -> bool {
         (self.min_lat..=self.max_lat).contains(&coords.lat())
             && (self.min_lon..=self.max_lon).contains(&coords.lon())
     }
@@ -72,11 +114,7 @@ pub fn polyline_length_meters(points: &[Coords]) -> f64 {
         .sum()
 }
 
-/// Косинус угла между направлением дуги `from -> to` и вектором к `center` в `[-1.0, 1.0]`.
-///
-/// Значение `+1.0` означает движение строго к центру, `-1.0` — строго от центра,
-/// `0.0` — касательное движение (кольцевая магистраль) либо вырожденный отрезок.
-pub fn radial_projection_toward_center(from: Coords, to: Coords, center: Coords) -> f64 {
+pub(crate) fn radial_projection_toward_center(from: Coords, to: Coords, center: Coords) -> f64 {
     let mid_lat = f64::midpoint(from.lat(), to.lat());
     let mid_lon = f64::midpoint(from.lon(), to.lon());
     let cos_lat = mid_lat.to_radians().cos();
@@ -95,8 +133,7 @@ pub fn radial_projection_toward_center(from: Coords, to: Coords, center: Coords)
     ((arc_x * to_center_x + arc_y * to_center_y) / (arc_norm * center_norm)).clamp(-1.0, 1.0)
 }
 
-/// Расстояние от середины дуги `from -> to` до `center` в километрах.
-pub fn midpoint_distance_km(from: Coords, to: Coords, center: Coords) -> f64 {
+pub(crate) fn midpoint_distance_km(from: Coords, to: Coords, center: Coords) -> f64 {
     let mid_lat = f64::midpoint(from.lat(), to.lat());
     let mid_lon = f64::midpoint(from.lon(), to.lon());
     let midpoint =

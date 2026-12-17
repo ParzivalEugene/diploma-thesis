@@ -28,6 +28,8 @@ pub enum ProfileError {
     Calibration(#[from] CalibrationError),
     #[error("недопустимый профиль времени проезда: {0}")]
     Ttf(#[from] road_graph::TtfError),
+    #[error("длительность проезда дуги должна быть конечной и положительной, получено: {0} мс")]
+    InvalidDuration(f64),
     #[error("время проезда дуги {0} мс превышает допустимый предел u32")]
     DurationOverflow(u64),
 }
@@ -65,8 +67,8 @@ pub fn generate_profiles(
     let center = moscow_center();
     let mut profiles = Vec::with_capacity(network.arcs.len());
     for (arc_idx, arc) in network.arcs.iter().enumerate() {
-        let from = network.coords[arc.from as usize];
-        let to = network.coords[arc.to as usize];
+        let from = network.coords[arc.from.as_usize()];
+        let to = network.coords[arc.to.as_usize()];
         let profile = build_arc_profile(arc, from, to, center, calibration, seed, arc_idx)?;
         profiles.push(profile);
     }
@@ -185,8 +187,8 @@ fn arc_stochastic_factor(seed: u64, arc_index: usize, inter_segment_cv: f64) -> 
     let u1 = rng.next_unit_f64().max(1e-12);
     let u2 = rng.next_unit_f64();
     let normal = (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos();
-    let sigma = (0.5 * inter_segment_cv).clamp(0.05, 0.25);
-    (1.0 + sigma * normal).clamp(0.75, 1.30)
+    let sigma = inter_segment_cv.clamp(0.02, 0.50);
+    (1.0 + sigma * normal).clamp(0.70, 1.35)
 }
 
 fn exceeds_dynamic_threshold(min_ms: u32, max_ms: u32) -> bool {
@@ -197,8 +199,11 @@ fn exceeds_dynamic_threshold(min_ms: u32, max_ms: u32) -> bool {
 }
 
 fn rounded_positive_u32(ms: f64) -> Result<u32, ProfileError> {
+    if !ms.is_finite() || ms <= 0.0 {
+        return Err(ProfileError::InvalidDuration(ms));
+    }
     let clamped = ms.round().max(1.0);
-    if !clamped.is_finite() || clamped > f64::from(u32::MAX) {
+    if clamped > f64::from(u32::MAX) {
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
